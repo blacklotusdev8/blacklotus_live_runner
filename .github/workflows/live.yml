@@ -50,7 +50,7 @@ jobs:
           curl -sL "$url" -o Gaucho.zip
           unzip -o Gaucho.zip
           [ -f Gaucho.apk ] || cp "$(find . -name '*.apk' | head -1)" Gaucho.apk
-      - name: Public tunnel (bore.pub, TCP 8020 account + 5816 game)
+      - name: Public tunnel (bore.pub, TCP 8020 account, 5816 game, 9528 login)
         # Lets a phone with a patched APK reach this session. Output goes to files, not to this public log.
         # The GM http port (9528) and the web hub are never tunneled. The step has no access to GITHUB_TOKEN.
         run: |
@@ -58,9 +58,12 @@ jobs:
           IP=$(getent ahostsv4 bore.pub | awk 'NR==1{print $1}')
           echo "CQ2_PUBLIC_HOST=$IP" >> "$GITHUB_ENV"
           echo "CQ2_PUBLIC_ACCOUNT_PORT=18020" >> "$GITHUB_ENV"
+          echo "CQ2_PUBLIC_HTTP_PORT=19528" >> "$GITHUB_ENV"
           # remote port 8020 -> local 18020 (account listener that answers with the tunnel host), 5816 -> 5816 (game)
           setsid nohup bash -c 'while true; do /tmp/bore local 18020 --to bore.pub --port 8020; sleep 5; done' > /tmp/bore_acc.log 2>&1 < /dev/null &
           setsid nohup bash -c 'while true; do /tmp/bore local 5816 --to bore.pub --port 5816; sleep 5; done' > /tmp/bore_game.log 2>&1 < /dev/null &
+          # login/register HTTP: remote 9528 -> local 19528, a listener without the GM hook (tunneled connections look local)
+          setsid nohup bash -c 'while true; do /tmp/bore local 19528 --to bore.pub --port 9528; sleep 5; done' > /tmp/bore_http.log 2>&1 < /dev/null &
           sleep 3; echo "tunnel started"
       - name: Start the server
         working-directory: rust
