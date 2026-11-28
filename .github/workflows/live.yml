@@ -1,0 +1,96 @@
+name: live
+# Long-lived emulator session controlled through the branch "live" (see docs/LIVE.md).
+# This public repo holds only this workflow. The server code is cloned at run time from the private repo
+# (secret PRIVATE_REPO_TOKEN). The token is given only to the checkout step and the relay script, never to the emulator action.
+on:
+  workflow_dispatch:
+    inputs:
+      chained:
+        description: "Continue the existing session branch (set by the auto-restart)"
+        type: boolean
+        default: false
+      ref:
+        description: "Branch or tag of the private server repo to build"
+        type: string
+        default: main
+permissions:
+  contents: read
+jobs:
+  live:
+    # a session never restarts itself: dispatches with chained=true (old relay behavior) are skipped
+    if: ${{ github.event.inputs.chained != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift || true
+          sudo docker image prune --all --force || true
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Build the server
+        working-directory: rust
+        run: cargo build --release
+      - name: Fetch the APK (public MediaFire link)
+        env:
+          APK_PAGE: ${{ secrets.APK_PAGE_URL }}
+        run: |
+          mkdir -p apk && cd apk
+          page=$(curl -sL "$APK_PAGE")
+          url=$(echo "$page" | grep -o 'https://download[^"]*mediafire.com[^"]*Gaucho.zip' | head -1)
+          curl -sL "$url" -o Gaucho.zip
+          unzip -o Gaucho.zip
+          [ -f Gaucho.apk ] || cp "$(find . -name '*.apk' | head -1)" Gaucho.apk
+      - name: Public tunnel (bore.pub, TCP 8020 account + 5816 game)
+        # Lets a phone with a patched APK reach this session. Output goes to files, not to this public log.
+        # The GM http port (9528) and the web hub are never tunneled. The step has no access to GITHUB_TOKEN.
+        run: |
+          curl -sL https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
+          IP=$(getent ahostsv4 bore.pub | awk 'NR==1{print $1}')
+          echo "CQ2_PUBLIC_HOST=$IP" >> "$GITHUB_ENV"
+          echo "CQ2_PUBLIC_ACCOUNT_PORT=18020" >> "$GITHUB_ENV"
+          # remote port 8020 -> local 18020 (account listener that answers with the tunnel host), 5816 -> 5816 (game)
+          setsid nohup bash -c 'while true; do /tmp/bore local 18020 --to bore.pub --port 8020; sleep 5; done' > /tmp/bore_acc.log 2>&1 < /dev/null &
+          setsid nohup bash -c 'while true; do /tmp/bore local 5816 --to bore.pub --port 5816; sleep 5; done' > /tmp/bore_game.log 2>&1 < /dev/null &
+          sleep 3; echo "tunnel started"
+      - name: Start the server
+        working-directory: rust
+        env:
+          CQ2_TRACE: "1"
+          CQ2_GM_HTTP: "1"
+        run: nohup ./target/release/gaucho-server > ../server.log 2>&1 &
+      - name: Start the relay
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          REPO: blacklotusdev8/blacklotus_conquer
+          RUN_ID: ${{ github.run_id }}
+          CHAINED: ${{ inputs.chained }}
+        run: |
+          cp scripts/live_relay.sh /tmp/live_relay.sh
+          setsid nohup bash /tmp/live_relay.sh > /tmp/relay.log 2>&1 < /dev/null &
+          sleep 8; sed "s/$GH_TOKEN/***/g" /tmp/relay.log | tail -5
+      - name: Emulator, login, then command loop
+        timeout-minutes: 345
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          LIVE: "1"
+        with:
+          api-level: 34
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-metrics -no-window -no-snapshot -gpu swiftshader_indirect  -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/ci_run_game.sh
