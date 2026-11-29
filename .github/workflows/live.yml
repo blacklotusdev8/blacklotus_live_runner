@@ -70,7 +70,11 @@ jobs:
         env:
           CQ2_TRACE: "1"
           CQ2_GM_HTTP: "1"
-        run: nohup ./target/release/gaucho-server > ../server.log 2>&1 &
+          CQ2_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          # accounts and heroes live in Neon (secret NEON_DATABASE_URL, never printed). Restart loop: the live restart only kills the server.
+          touch /tmp/supervised
+          setsid nohup bash -c 'while true; do ./target/release/gaucho-server >> ../server.log 2>&1; sleep 1; done' > /dev/null 2>&1 < /dev/null &
       - name: Start the relay
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
