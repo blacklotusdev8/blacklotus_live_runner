@@ -13,6 +13,10 @@ on:
         description: "Branch or tag of the private server repo to build"
         type: string
         default: main
+      account:
+        description: "Test account the emulator logs in with (CI_ACCOUNT; emu3 = Archy3, hero 1300011)"
+        type: string
+        default: "emu1"
 permissions:
   contents: read
 jobs:
@@ -91,6 +95,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           LIVE: "1"
+          CI_ACCOUNT: ${{ inputs.account }}
         with:
           api-level: 34
           arch: x86_64
