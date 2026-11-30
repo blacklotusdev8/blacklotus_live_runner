@@ -1,0 +1,69 @@
+name: ci
+# Build and test of the private server repo, run here because the private repo's own Actions are blocked by billing.
+# This public repo holds only workflow files. The server code is checked out at run time with the secret PRIVATE_REPO_TOKEN.
+# Public logs: nothing from the server code is printed. Compiler and test output goes to files; the log shows only
+# PASS/FAIL counts. The detail is pushed to the private repo, branch "ci", file results/<sha>.txt.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA of the private server repo"
+        type: string
+        default: main
+permissions:
+  contents: read
+concurrency:
+  group: ci
+  cancel-in-progress: false
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build, unit tests, e2e (quiet log)
+        working-directory: rust
+        env:
+          CQ2_WEB_PORT: "0"
+        run: |
+          set +e
+          SHA=$(git rev-parse --short HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          OUT=/tmp/ci; mkdir -p $OUT
+          cargo build --release > $OUT/build.txt 2>&1; B=$?
+          T=1; E=1
+          if [ $B = 0 ]; then
+            cargo test --release > $OUT/test.txt 2>&1; T=$?
+            python3 ../scripts/e2e_prepare.py data /tmp/e2e-data > $OUT/prep.txt 2>&1
+            CQ2_DATA=/tmp/e2e-data nohup ./target/release/gaucho-server > $OUT/server.txt 2>&1 &
+            for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/5816) 2>/dev/null && break; sleep 1; done; sleep 3
+            ./target/release/gaucho-e2e 127.0.0.1 5816 > $OUT/e2e.txt 2>&1
+            grep -q " 0 failed" $OUT/e2e.txt && E=0
+          fi
+          echo "build exit $B, unit tests exit $T, e2e exit $E"
+          grep -h "test result" $OUT/test.txt 2>/dev/null | sed 's/finished in.*//' | head -5
+          grep -h "done:" $OUT/e2e.txt 2>/dev/null | sed 's/^\[E2E\] //'
+          echo "result=$([ $B = 0 ] && [ $T = 0 ] && [ $E = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+      - name: Push the detail to the private repo (branch ci)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          mkdir -p /tmp/cipush && cd /tmp/cipush && git init -q
+          git config user.name ci-runner; git config user.email ci-runner@users.noreply.github.com
+          URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
+          git fetch -q "$URL" ci 2>/dev/null && git checkout -q -B ci FETCH_HEAD || git checkout -q --orphan ci
+          mkdir -p results
+          { echo "sha ${sha:-unknown} result ${result:-unknown} $(date -u +%FT%TZ)"
+            for f in build test e2e; do echo "== $f"; tail -60 /tmp/ci/$f.txt 2>/dev/null; done; } > results/${sha:-unknown}.txt
+          git add -A; git commit -qm "ci ${sha:-unknown} ${result:-unknown}"
+          git push -q "$URL" HEAD:ci 2>&1 | sed "s/${GH_TOKEN}/***/g" | tail -2
+      - name: Fail the job when anything failed
+        if: always()
+        run: '[ "${result:-FAIL}" = PASS ]'
