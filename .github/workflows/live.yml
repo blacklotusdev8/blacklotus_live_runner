@@ -17,6 +17,10 @@ on:
         description: "Lane 1, 2 or 3. Own server, own emulator, own control branch (live, live2, live3). Lane 1 also owns the phone tunnel."
         type: string
         default: "1"
+      apk_url:
+        description: "Optional direct URL of a client APK to test instead of the MediaFire one (also leaves the publisher update servers reachable)"
+        type: string
+        default: ""
       account:
         description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5). Passwords come from Actions secrets LANE1_PASSWORD..LANE3_PASSWORD."
         type: string
@@ -54,8 +58,10 @@ jobs:
       - name: Fetch the APK (public MediaFire link)
         env:
           APK_PAGE: ${{ secrets.APK_PAGE_URL }}
+          APK_URL: ${{ inputs.apk_url }}
         run: |
           mkdir -p apk && cd apk
+          if [ -n "$APK_URL" ]; then curl -sL "$APK_URL" -o Gaucho.apk; ls -la Gaucho.apk; exit 0; fi
           page=$(curl -sL "$APK_PAGE")
           url=$(echo "$page" | grep -o 'https://download[^"]*mediafire.com[^"]*Gaucho.zip' | head -1)
           curl -sL "$url" -o Gaucho.zip
@@ -105,6 +111,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           LIVE: "1"
+          SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || secrets.LANE1_PASSWORD }}
         with:
