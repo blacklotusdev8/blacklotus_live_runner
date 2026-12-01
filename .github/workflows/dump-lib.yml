@@ -26,6 +26,28 @@ jobs:
           mkdir -p x && cd x
           curl -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o c.xapk
           ls -la c.xapk; unzip -qo c.xapk; rm c.xapk; ls -la
+      - name: Replace the x86 helper lib by the arm one and re-sign
+        run: |
+          cd x
+          python3 - <<'PY'
+          import zipfile
+          src, dst = "config.armeabi_v7a.apk", "cfg.apk"
+          with zipfile.ZipFile(src) as s:
+              arm = s.read("lib/armeabi-v7a/libnesec.so")
+              with zipfile.ZipFile(dst, "w") as d:
+                  for i in s.infolist():
+                      data = arm if i.filename.endswith("libnesec-x86.so") else s.read(i)
+                      d.writestr(i, data, compress_type=i.compress_type)
+          PY
+          mv cfg.apk config.armeabi_v7a.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          keytool -genkeypair -keystore ks.jks -alias k -keyalg RSA -keysize 2048 -validity 3650 -storepass pass123 -keypass pass123 -dname "CN=a" 2>/dev/null
+          for f in com.Tq.CQ2ClientAndroid config.armeabi_v7a config.mdpi install_time_1001; do
+            $BT/zipalign -f -p 4 $f.apk a_$f.apk
+            $BT/apksigner sign --ks ks.jks --ks-pass pass:pass123 --key-pass pass:pass123 --v4-signing-enabled false --out s_$f.apk a_$f.apk
+            mv s_$f.apk $f.apk; rm a_$f.apk
+          done
+          ls -la
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
