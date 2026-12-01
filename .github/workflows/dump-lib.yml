@@ -10,13 +10,13 @@ on:
       wait:
         description: "Seconds to wait after launch before dumping"
         type: string
-        default: "120"
+        default: "300"
 permissions:
   contents: read
 jobs:
   dump:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Free disk space
         run: |
@@ -58,7 +58,7 @@ jobs:
           set -x
           mkdir -p out
           adb wait-for-device
-          timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          timeout 1800 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell getprop ro.product.cpu.abilist | tee out/abi.txt
           adb install-multiple --abi armeabi-v7a -r -t x/com.Tq.CQ2ClientAndroid.apk x/config.armeabi_v7a.apk x/config.mdpi.apk x/install_time_1001.apk 2>&1 | tee out/install.txt
           adb shell pm list packages -3 | tee out/pkgs.txt
@@ -96,7 +96,7 @@ jobs:
           WAIT: ${{ inputs.wait }}
         with:
           api-level: 30
-          arch: x86_64
+          arch: arm64-v8a
           cores: 4
           ram-size: 4096M
           disk-size: 4096M
