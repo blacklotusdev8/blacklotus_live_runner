@@ -1,0 +1,90 @@
+name: dump-lib
+# Analysis of an official client build: installs the XAPK in an emulator, lets the protected native library decrypt itself,
+# and saves its memory image and some logs as a (private, login-only) run artifact. No server code or secrets involved.
+on:
+  workflow_dispatch:
+    inputs:
+      xapk_url:
+        type: string
+        default: "https://d.apkpure.net/b/XAPK/com.Tq.CQ2ClientAndroid?version=latest"
+      wait:
+        description: "Seconds to wait after launch before dumping"
+        type: string
+        default: "120"
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift || true
+      - name: Download and unpack the XAPK
+        run: |
+          mkdir -p x && cd x
+          curl -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o c.xapk
+          ls -la c.xapk; unzip -qo c.xapk; rm c.xapk; ls -la
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Write the dump script
+        run: |
+          cat > dump.sh <<'SH'
+          set -x
+          mkdir -p out
+          adb wait-for-device
+          timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell getprop ro.product.cpu.abilist | tee out/abi.txt
+          adb install-multiple -r -t x/com.Tq.CQ2ClientAndroid.apk x/config.armeabi_v7a.apk x/config.mdpi.apk x/install_time_1001.apk 2>&1 | tee out/install.txt
+          adb shell pm list packages -3 | tee out/pkgs.txt
+          adb shell ime list -s | xargs -r -n1 adb shell ime disable || true
+          adb logcat -c
+          adb shell monkey -p com.Tq.CQ2ClientAndroid -c android.intent.category.LAUNCHER 1 | tee out/launch.txt
+          sleep ${WAIT:-120}
+          adb exec-out screencap -p > out/shot1.png || true
+          adb logcat -d > out/logcat.txt
+          PID=$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r' | awk '{print $1}')
+          echo "pid=$PID" | tee out/pid.txt
+          adb shell su 0 cat /proc/$PID/maps > out/maps.txt
+          grep -c . out/maps.txt
+          grep -E "libCQ2ClientEn|libTq|libnesec|libsecexe|\.dex|libSoHelper" out/maps.txt | tee out/maps_interesting.txt
+          # dump every mapping of libCQ2ClientEn and the other game libs from process memory
+          cat > dumpmaps.sh <<'DS'
+          PID=$1
+          grep -E "libCQ2ClientEn|libTq\.so|libnesec|libsecexe" /proc/$PID/maps | while read range perms off dev inode path; do
+            s=${range%-*}; e=${range#*-}
+            sd=$((0x$s)); ed=$((0x$e))
+            name=$(basename "$path")
+            dd if=/proc/$PID/mem of=/data/local/tmp/dump_${name}_$s.bin bs=4096 skip=$((sd/4096)) count=$(((ed-sd)/4096)) 2>/dev/null
+          done
+          ls -la /data/local/tmp/dump_*
+          DS
+          adb push dumpmaps.sh /data/local/tmp/dumpmaps.sh
+          adb shell su 0 sh /data/local/tmp/dumpmaps.sh $PID | tee out/dumps.txt
+          mkdir -p out/dumps; adb pull /data/local/tmp/ out/dumps/ || true
+          adb exec-out screencap -p > out/shot2.png || true
+          adb logcat -d > out/logcat2.txt
+          SH
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          WAIT: ${{ inputs.wait }}
+        with:
+          api-level: 34
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-metrics -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash dump.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dump
+          path: out
+          retention-days: 3
