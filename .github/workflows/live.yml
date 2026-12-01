@@ -83,6 +83,8 @@ jobs:
           setsid nohup bash -c 'while true; do /tmp/bore local 5816 --to bore.pub --port 5816; sleep 5; done' > /tmp/bore_game.log 2>&1 < /dev/null &
           # login/register HTTP: remote 9528 -> local 19528, a listener without the GM hook (tunneled connections look local)
           setsid nohup bash -c 'while true; do /tmp/bore local 19528 --to bore.pub --port 9528; sleep 5; done' > /tmp/bore_http.log 2>&1 < /dev/null &
+          # update check: remote 9547 -> local 9547 (the server answers READY, the patched client asks there)
+          setsid nohup bash -c 'while true; do /tmp/bore local 9547 --to bore.pub --port 9547; sleep 5; done' > /tmp/bore_upd.log 2>&1 < /dev/null &
           sleep 3; echo "tunnel started"
       - name: Start the server
         working-directory: rust
