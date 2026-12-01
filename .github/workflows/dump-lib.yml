@@ -38,7 +38,7 @@ jobs:
           adb wait-for-device
           timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell getprop ro.product.cpu.abilist | tee out/abi.txt
-          adb install-multiple -r -t x/com.Tq.CQ2ClientAndroid.apk x/config.armeabi_v7a.apk x/config.mdpi.apk x/install_time_1001.apk 2>&1 | tee out/install.txt
+          adb install-multiple --abi armeabi-v7a -r -t x/com.Tq.CQ2ClientAndroid.apk x/config.armeabi_v7a.apk x/config.mdpi.apk x/install_time_1001.apk 2>&1 | tee out/install.txt
           adb shell pm list packages -3 | tee out/pkgs.txt
           adb shell ime list -s | xargs -r -n1 adb shell ime disable || true
           adb logcat -c
