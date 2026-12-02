@@ -8,6 +8,10 @@ on:
         description: "Server host baked into the client (e.g. 127.0.0.1 or bore.pub)"
         type: string
         default: "127.0.0.1"
+      package:
+        description: "Install package name for the rebuilt client (Phase 2 apktool flow)"
+        type: string
+        default: "blacklotus.game"
       account_port:
         description: "Account server port"
         type: string
