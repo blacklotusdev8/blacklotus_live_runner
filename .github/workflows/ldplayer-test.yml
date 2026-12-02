@@ -1,0 +1,130 @@
+name: ldplayer-test
+# Feasibility: install LDPlayer 9 on a windows-latest GitHub runner, boot an instance,
+# install the official 1.1.2.6 client (XAPK splits), launch it, screenshot.
+# No server code in this repo. Client-side redirect (nat_redirect.sh) is applied only if root works.
+on:
+  workflow_dispatch:
+    inputs:
+      xapk_url:
+        type: string
+        default: "https://d.apkpure.net/b/XAPK/com.Tq.CQ2ClientAndroid?version=latest"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - name: Download LDPlayer installer
+        shell: pwsh
+        run: |
+          $url = $null
+          try {
+            $api = Invoke-RestMethod -Uri "https://www.ldmnq.com/new_gw_api/Download" -TimeoutSec 30
+            $url = $api.data.version.downloadUrl
+          } catch { Write-Host "API resolve failed: $_" }
+          if (-not $url) { $url = "https://res.ldmnq.com/download/leidian9/ldinst_9.0.72.exe" }
+          Write-Host "installer: $url"
+          curl.exe -sL "$url" -o C:\ldinst.exe
+          (Get-Item C:\ldinst.exe).Length
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $p = Start-Process C:\ldinst.exe -ArgumentList "/S" -PassThru
+          $p.WaitForExit()
+          Write-Host "installer exit: $($p.ExitCode)"
+          Start-Sleep 20
+          $dir = @("C:\LDPlayer\LDPlayer9", "C:\LDPlayer\LDPlayer4", "D:\LDPlayer\LDPlayer9") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) {
+            Write-Host "install dir not found, searching..."
+            Get-ChildItem C:\,D:\ -Directory -Filter "LDPlayer*" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            Get-ChildItem C:\LDPlayer -Recurse -Filter ldconsole.exe -ErrorAction SilentlyContinue | ForEach-Object FullName
+            exit 1
+          }
+          Write-Host "installed at $dir"
+          echo "LDDIR=$dir" >> $env:GITHUB_ENV
+          & "$dir\ldconsole.exe" list2
+
+      - name: Launch instance and wait for boot
+        shell: pwsh
+        run: |
+          $ld = $env:LDDIR
+          & "$ld\ldconsole.exe" modify --index 0 --cpu 2 --memory 4096 2>&1 | Out-Host
+          & "$ld\ldconsole.exe" launch --index 0 2>&1 | Out-Host
+          $adb = "$ld\adb.exe"
+          $booted = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 10
+            $devs = & $adb devices 2>&1 | Out-String
+            if ($devs -match "emulator-\d+\s+device" -or $devs -match "127.0.0.1:\d+\s+device") {
+              $bc = & $adb shell getprop sys.boot_completed 2>&1 | Out-String
+              if ($bc.Trim() -eq "1") { $booted = $true; break }
+            } elseif ($i % 3 -eq 0) {
+              & $adb connect 127.0.0.1:5555 2>&1 | Out-Host
+            }
+            if ($i % 6 -eq 0) { Write-Host "waiting for boot ($i):"; & "$ld\ldconsole.exe" isrunning --index 0 | Out-Host }
+          }
+          if (-not $booted) {
+            Write-Host "INSTANCE DID NOT BOOT"
+            & "$ld\ldconsole.exe" list2 | Out-Host
+            Get-ChildItem "$ld" -Filter "*.log" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            exit 1
+          }
+          Write-Host "BOOTED"
+          & $adb shell getprop ro.product.cpu.abi
+          & $adb shell getprop ro.build.version.release
+
+      - name: Install official client
+        shell: pwsh
+        run: |
+          $adb = "$($env:LDDIR)\adb.exe"
+          curl.exe -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o C:\cq2.xapk
+          Copy-Item C:\cq2.xapk C:\cq2.zip
+          Expand-Archive C:\cq2.zip -DestinationPath C:\cq2 -Force
+          Get-ChildItem C:\cq2 | ForEach-Object Name
+          $apks = @("C:\cq2\com.Tq.CQ2ClientAndroid.apk", "C:\cq2\config.armeabi_v7a.apk", "C:\cq2\config.mdpi.apk", "C:\cq2\install_time_1001.apk") | Where-Object { Test-Path $_ }
+          & $adb install-multiple @apks 2>&1 | Out-Host
+
+      - name: Root check and redirect (best effort)
+        shell: pwsh
+        run: |
+          $adb = "$($env:LDDIR)\adb.exe"
+          $su = & $adb shell "su -c id" 2>&1 | Out-String
+          Write-Host "su: $su"
+          if ($su -match "uid=0") {
+            & $adb push nat_redirect.sh /data/local/tmp/nat_redirect.sh | Out-Host
+            & $adb shell "su -c 'sed -i s/\r$// /data/local/tmp/nat_redirect.sh && sh /data/local/tmp/nat_redirect.sh'" 2>&1 | Out-Host
+            & $adb reverse --remove-all
+            & $adb reverse tcp:9547 tcp:9547
+            & $adb reverse tcp:16008 tcp:8020
+            & $adb reverse tcp:5816 tcp:5816
+            & $adb reverse --list | Out-Host
+          } else {
+            Write-Host "NO ROOT - game still launches, redirect skipped"
+          }
+
+      - name: Launch client, screenshot, logcat
+        shell: pwsh
+        run: |
+          $adb = "$($env:LDDIR)\adb.exe"
+          & $adb logcat -c
+          & $adb shell monkey -p com.Tq.CQ2ClientAndroid -c android.intent.category.LAUNCHER 1 2>&1 | Out-Host
+          Start-Sleep 45
+          & $adb shell "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'" 2>&1 | Out-Host
+          & $adb exec-out screencap -p > C:\shot1.png
+          & $adb shell pidof com.Tq.CQ2ClientAndroid | Out-Host
+          Start-Sleep 30
+          & $adb exec-out screencap -p > C:\shot2.png
+          & $adb logcat -d -t 2000 > C:\logcat.txt 2>&1
+          (Get-Item C:\shot1.png).Length; (Get-Item C:\shot2.png).Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ldplayer-result
+          path: |
+            C:\shot1.png
+            C:\shot2.png
+            C:\logcat.txt
+          retention-days: 3
