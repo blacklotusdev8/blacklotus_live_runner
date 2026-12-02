@@ -1,0 +1,68 @@
+name: build-1126
+# Builds a patched official 1.1.2.6 client set (baked server address, re-signed) from the official XAPK.
+# The patch script and keystore are pulled from the private repo at run time; nothing sensitive lives here.
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: "Server host baked into the client (e.g. 127.0.0.1 or bore.pub)"
+        type: string
+        default: "127.0.0.1"
+      account_port:
+        description: "Account server port"
+        type: string
+        default: "8020"
+      update_port:
+        description: "Update check port"
+        type: string
+        default: "9547"
+      xapk_url:
+        description: "Official XAPK direct URL"
+        type: string
+        default: "https://d.apkpure.net/b/XAPK/com.Tq.CQ2ClientAndroid?version=latest"
+      tag:
+        description: "Release tag to publish under"
+        type: string
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build tools
+        run: |
+          export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "build-tools;34.0.0" > /dev/null
+          echo "ANDROID_BUILD_TOOLS=$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_ENV"
+      - name: Download the official XAPK
+        run: |
+          curl -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o /tmp/cq2.xapk
+          ls -la /tmp/cq2.xapk
+      - name: Patch and sign
+        run: |
+          python3 tools/patch_client_1126.py /tmp/cq2.xapk "${{ inputs.host }}" \
+            --account-port "${{ inputs.account_port }}" --update-port "${{ inputs.update_port }}" \
+            --build-tools "$ANDROID_BUILD_TOOLS" --keystore tools/keys/release.keystore \
+            --out out
+          for f in out/*.apk; do "$ANDROID_BUILD_TOOLS/apksigner" verify "$f" || exit 1; done
+          ls -la out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" out/*.apk --repo "$GITHUB_REPOSITORY" \
+            --title "CQ2 1.1.2.6 patched -> ${{ inputs.host }}" \
+            --notes "Official 1.1.2.6 client with baked server address ${{ inputs.host }} (account ${{ inputs.account_port }}, update ${{ inputs.update_port }}). Uninstall the official app, then: adb install-multiple <the 4 APKs>."
