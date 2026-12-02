@@ -11,7 +11,7 @@ on:
       game_port:
         description: "Port on the runner (emulator sees it as 10.0.2.2:PORT)"
         type: string
-        default: "5816"
+        default: "16008"
       wait:
         description: "Max seconds to wait for the server list to appear in memory"
         type: string
@@ -109,9 +109,7 @@ jobs:
         run: |
           cat > listener.py <<'PY'
           import socket, threading, time, sys
-          port = int(sys.argv[1])
-          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-          s.bind(("0.0.0.0", port)); s.listen(16)
+          ports = [int(x) for x in sys.argv[1:]]
           log = open("out/server_conn.log", "a", buffering=1)
           def h(c, a):
               c.settimeout(5)
@@ -119,17 +117,26 @@ jobs:
               except Exception: d = b""
               log.write(f"{time.strftime('%H:%M:%S')} conn from {a[0]}:{a[1]} first_bytes({len(d)})={d.hex()}\n")
               time.sleep(3); c.close()
-          log.write(f"listening on {port}\n")
-          while True:
-              c, a = s.accept(); threading.Thread(target=h, args=(c, a), daemon=True).start()
+          def serve(port):
+              s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              s.bind(("0.0.0.0", port)); s.listen(16)
+              log.write(f"listening on {port}\n")
+              while True:
+                  c, a = s.accept()
+                  log.write(f"accepted on port {port}\n")
+                  threading.Thread(target=h, args=(c, a), daemon=True).start()
+          for p in ports[1:]:
+              threading.Thread(target=serve, args=(p,), daemon=True).start()
+          serve(ports[0])
           PY
           cat > test.sh <<'SH'
           set -x
           PORT=${GAME_PORT:-5816}
           NEW="10.0.2.2:${PORT}"
           OLD="170.33.9.35:16008"
+          OLDIP="170.33.9.35"; NEWIP="10.0.2.2"
           mkdir -p out
-          python3 listener.py $PORT > out/listener_stdout.txt 2>&1 &
+          python3 listener.py $PORT 5816 > out/listener_stdout.txt 2>&1 &
           adb wait-for-device
           timeout 1800 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell getprop ro.product.cpu.abilist | tee out/abi.txt
@@ -144,6 +151,8 @@ jobs:
             PID=$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r' | awk '{print $1}')
             if [ -n "$PID" ]; then
               N=$(adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" | tr -d '\r')
+              N2=$(adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" | tr -d '\r')
+              echo "plain_ip_patched=$N2" >> out/patch_log.txt
               echo "$(date +%T) pid=$PID patched=$N" | tee -a out/patch_log.txt
               if [ "${N:-0}" -gt 0 ] 2>/dev/null; then FOUND=1; break; fi
             fi
@@ -156,13 +165,13 @@ jobs:
           # keep re-patching while optionally tapping, and watch the client's sockets
           if [ -n "$TAPS" ]; then
             echo "$TAPS" | tr ';' '\n' | while IFS=, read x y d; do
-              adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt
+              adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt; adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" >> out/patch_log.txt
               adb shell input tap $x $y; sleep ${d:-3}
               adb exec-out screencap -p > out/shot_tap_${x}_${y}.png || true
             done
           fi
           for i in $(seq 1 24); do
-            adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt
+            adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt; adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" >> out/patch_log.txt
             echo "== $(date +%T)" >> out/net_tcp.txt
             adb shell cat /proc/$PID/net/tcp /proc/$PID/net/tcp6 >> out/net_tcp.txt
             sleep 5
@@ -171,7 +180,7 @@ jobs:
           adb logcat -d > out/logcat.txt
           # verification: the emulator sees the runner as 10.0.2.2 (0202000A little-endian)
           HEXPORT=$(printf '%04X' $PORT)
-          grep -c "0202000A:$HEXPORT" out/net_tcp.txt | tee out/client_socket_hits.txt
+          grep -c -E "0202000A:(3E88|16B8)" out/net_tcp.txt | tee out/client_socket_hits.txt
           cat out/server_conn.log | tee out/server_conn_copy.txt
           SH
       - name: Enable KVM
