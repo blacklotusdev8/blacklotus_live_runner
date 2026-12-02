@@ -1,0 +1,32 @@
+name: extract-ini
+# Reads a few client config files out of the official XAPK (no emulator). Private artifact, 3 days.
+on:
+  workflow_dispatch:
+    inputs:
+      xapk_url:
+        type: string
+        default: "https://d.apkpure.net/b/XAPK/com.Tq.CQ2ClientAndroid?version=latest"
+permissions:
+  contents: read
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download, unpack, extract
+        run: |
+          mkdir -p x out && cd x
+          curl -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o c.xapk
+          unzip -qo c.xapk
+          ls -la | tee ../out/ls.txt
+          unzip -l com.Tq.CQ2ClientAndroid.apk | grep -i -E "accountserver|autoupdate|updateres|server|\.ini$" | head -80 | tee ../out/apk_ini_list.txt
+          for f in assets/ConquerRes/ini/accountserver.ini assets/ConquerRes/autoupdate/ini/autoupdate.ini assets/ConquerRes/autoupdate/ini/updateres.ini; do
+            unzip -o -j com.Tq.CQ2ClientAndroid.apk "$f" -d ../out/ || true
+          done
+          cd ../out; for f in *.ini; do echo "== $f"; ls -la $f; file $f; head -c 600 $f | xxd | head -20; done | tee info.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ini
+          path: out
+          retention-days: 3
