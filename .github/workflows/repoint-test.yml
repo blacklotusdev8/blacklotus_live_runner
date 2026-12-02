@@ -57,7 +57,7 @@ jobs:
             mv s_$f.apk $f.apk; rm a_$f.apk
           done
           $BT/aapt2 dump badging com.Tq.CQ2ClientAndroid.apk | grep -E "package:|versionName" | tee ../out/version.txt
-      - name: Build the memory patcher (arm64, static)
+      - name: Build the memory patcher (x86_64, static)
         run: |
           cat > patcher.c <<'C'
           // usage: patcher PID OLD NEW  -> replaces OLD with NEW (NUL padded) in rw anonymous/heap regions
@@ -102,7 +102,7 @@ jobs:
             printf("%d\n", count); return 0;
           }
           C
-          CC=$(ls $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang)
+          CC=$(ls $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang)
           $CC -O2 -static -o patcher patcher.c
           file patcher
       - name: Write the listener and test script
@@ -195,7 +195,7 @@ jobs:
           TAPS: ${{ inputs.taps }}
         with:
           api-level: 30
-          arch: arm64-v8a
+          arch: x86_64
           cores: 4
           ram-size: 4096M
           disk-size: 4096M
