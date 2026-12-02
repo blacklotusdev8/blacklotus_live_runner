@@ -18,15 +18,12 @@ jobs:
       - name: Download LDPlayer installer
         shell: pwsh
         run: |
-          $url = $null
-          try {
-            $api = Invoke-RestMethod -Uri "https://www.ldmnq.com/new_gw_api/Download" -TimeoutSec 30
-            $url = $api.data.version.downloadUrl
-          } catch { Write-Host "API resolve failed: $_" }
-          if (-not $url) { $url = "https://res.ldmnq.com/download/leidian9/ldinst_9.0.72.exe" }
+          $url = "https://encdn.ldmnq.com/download/package/LDPlayer9.exe"
           Write-Host "installer: $url"
           curl.exe -sL "$url" -o C:\ldinst.exe
-          (Get-Item C:\ldinst.exe).Length
+          $len = (Get-Item C:\ldinst.exe).Length
+          Write-Host "size: $len"
+          if ($len -lt 100MB) { Write-Host "DOWNLOAD TOO SMALL"; exit 1 }
 
       - name: Silent install
         shell: pwsh
