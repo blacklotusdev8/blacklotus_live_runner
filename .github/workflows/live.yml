@@ -94,11 +94,14 @@ jobs:
         run: |
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
           TAG=maps-2026-12-03; NAME=walk-grids-2026-12-03.tgz
-          mkdir -p data/maps
+          # the server runs from rust/ and its data dir is rust/data (main.rs picks "data" when it exists,
+          # so CQ2_DATA resolves to rust/data). Extracting to the repo root put the grids where the server
+          # never looks and every session reported no [MAPS] line.
+          mkdir -p rust/data/maps
           ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/$TAG" | jq -r ".assets[]? | select(.name==\"$NAME\") | .id" | head -1)
           if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o /tmp/wg.tgz "$API/releases/assets/$ID" && tar tzf /tmp/wg.tgz >/dev/null 2>&1; then
-            tar xzf /tmp/wg.tgz -C data/maps
-            echo "walk grids: $(ls data/maps/*.walk | wc -l) files in data/maps"
+            tar xzf /tmp/wg.tgz -C rust/data/maps
+            echo "walk grids: $(ls rust/data/maps/*.walk | wc -l) files in rust/data/maps"
           else
             echo "walk grids: none (old behavior)"
           fi
