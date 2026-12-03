@@ -53,10 +53,17 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 
       - name: Download the APK
+        env:
+          APK_URL: ${{ inputs.apk_url }}
         run: |
+          set -eu
+          case "$APK_URL" in
+            https://github.com/blacklotusdev8/blacklotus_live_runner/releases/download/*) ;;
+            *) echo "apk_url must be a release asset URL of this repo"; exit 2 ;;
+          esac
           mkdir -p apk
-          echo "downloading ${{ inputs.apk_url }}"
-          curl -L --retry 3 --retry-delay 5 -o apk/app.apk "${{ inputs.apk_url }}"
+          echo "downloading the release asset"
+          curl -L --retry 3 --retry-delay 5 -o apk/app.apk "$APK_URL"
           ls -la apk
           file apk/app.apk || true
 
@@ -65,7 +72,7 @@ jobs:
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           APK_PACKAGE: ${{ inputs.apk_package }}
           APK_ACCOUNT: ${{ inputs.account }}
