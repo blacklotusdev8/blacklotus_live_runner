@@ -86,6 +86,22 @@ jobs:
           # update check: remote 9547 -> local 9547 (the server answers READY, the patched client asks there)
           setsid nohup bash -c 'while true; do /tmp/bore local 9547 --to bore.pub --port 9547; sleep 5; done' > /tmp/bore_upd.log 2>&1 < /dev/null &
           sleep 3; echo "tunnel started"
+      - name: Walk grids (private release asset, optional)
+        # Walkability grids from the client archives, used by the collision code. Missing asset or
+        # token = no grids = the old behavior, the session still starts.
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          TAG=maps-2026-12-03; NAME=walk-grids-2026-12-03.tgz
+          mkdir -p data/maps
+          ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/$TAG" | jq -r ".assets[]? | select(.name==\"$NAME\") | .id" | head -1)
+          if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o /tmp/wg.tgz "$API/releases/assets/$ID" && tar tzf /tmp/wg.tgz >/dev/null 2>&1; then
+            tar xzf /tmp/wg.tgz -C data/maps
+            echo "walk grids: $(ls data/maps/*.walk | wc -l) files in data/maps"
+          else
+            echo "walk grids: none (old behavior)"
+          fi
       - name: Start the server
         working-directory: rust
         env:
