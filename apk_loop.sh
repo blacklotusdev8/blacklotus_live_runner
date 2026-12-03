@@ -41,8 +41,10 @@ adb logcat -c 2>/dev/null || true
 ls -la apk/app.apk || { log "no apk/app.apk"; }
 timeout 900 adb install -r -t apk/app.apk 2>&1 | tail -5
 PKG=${APK_PACKAGE:-}
+case "$PKG" in *[!a-zA-Z0-9_.]*) echo "apk_package must be [a-zA-Z0-9_.]+"; exit 2;; esac
 if [ -z "$PKG" ]; then PKG=$(aapt2 dump packagename apk/app.apk 2>/dev/null | tr -d '\r'); fi
 if [ -z "$PKG" ]; then PKG=$(adb shell pm list packages -3 | head -1 | sed 's/package://' | tr -d '\r'); fi
+case "$PKG" in *[!a-zA-Z0-9_.]*) echo "detected package name looks wrong: $PKG"; exit 2;; esac
 log "package: $PKG"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
