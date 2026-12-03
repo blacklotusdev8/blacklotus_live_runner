@@ -1,0 +1,71 @@
+name: apk
+
+# Third-party APK sandbox: boots an emulator, installs an APK from a URL and lets an
+# agent drive it with adb/screenshots. No secrets beyond the runner's own GITHUB_TOKEN,
+# no private repo checkout, no server, no database, no tunnel.
+#
+# Control channel: branch "apk" in THIS repo. Put cmd/<id>.txt (one verb per line),
+# the loop runs it and pushes results/<id>/ (out.txt + screenshots/pulled files) plus
+# a done marker. session.json tells you when the emulator is ready.
+# Verbs: tap X Y (permille of 640x320 landscape) | px X Y (raw px) | swipe X1 Y1 X2 Y2 [ms]
+#        key NAME|CODE | text WORDS | shot [NAME] | pull /sdcard/file | adb SHELLCMD
+#        logcat [N] | sleep S | status
+#
+# After the session: delete branch "apk" and the run artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "Direct APK download URL (must not need a browser)"
+        required: true
+      apk_package:
+        description: "Package name (blank = detect after install)"
+        required: false
+        default: ""
+      account:
+        description: "Account label to show in the log (no password here)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-sandbox
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the APK
+        run: |
+          mkdir -p apk
+          echo "downloading ${{ inputs.apk_url }}"
+          curl -L --retry 3 --retry-delay 5 -o apk/app.apk "${{ inputs.apk_url }}"
+          ls -la apk
+          file apk/app.apk || true
+
+      - name: Emulator, install, command loop
+        timeout-minutes: 220
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          APK_PACKAGE: ${{ inputs.apk_package }}
+          APK_ACCOUNT: ${{ inputs.account }}
+        with:
+          api-level: 34
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-metrics -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash apk_loop.sh
