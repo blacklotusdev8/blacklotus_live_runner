@@ -14,7 +14,7 @@ on:
         type: string
         default: main
       lane:
-        description: "Lane 1 to 5. Own server, own emulator, own control branch (live, live2, live3, live4, live5). Lane 1 also owns the phone tunnel."
+        description: "Lane 1 to 9 (6 and up: branch live<N>, account lane<N>ci, secret LANEX_PASSWORD). Own server, own emulator, own control branch (live, live2, live3, live4, live5). Lane 1 also owns the phone tunnel."
         type: string
         default: "1"
       apk_url:
@@ -121,7 +121,7 @@ jobs:
           REPO: blacklotusdev8/blacklotus_conquer
           RUN_ID: ${{ github.run_id }}
           CHAINED: ${{ inputs.chained }}
-          LIVE_BRANCH: ${{ inputs.lane == '2' && 'live2' || inputs.lane == '3' && 'live3' || inputs.lane == '4' && 'live4' || inputs.lane == '5' && 'live5' || 'live' }}
+          LIVE_BRANCH: ${{ inputs.lane == '2' && 'live2' || inputs.lane == '3' && 'live3' || inputs.lane == '4' && 'live4' || inputs.lane == '5' && 'live5' || (inputs.lane != '1' && inputs.lane != '' && format('live{0}', inputs.lane)) || 'live' }}
         run: |
           cp scripts/live_relay.sh /tmp/live_relay.sh
           setsid nohup bash /tmp/live_relay.sh > /tmp/relay.log 2>&1 < /dev/null &
@@ -134,8 +134,8 @@ jobs:
         env:
           LIVE: "1"
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
-          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || 'test1') }}
-          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || secrets.LANE1_PASSWORD }}
+          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
+          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
         with:
           api-level: 34
           arch: x86_64
