@@ -14,7 +14,7 @@ on:
         type: string
         default: main
       lane:
-        description: "Lane 1, 2 or 3. Own server, own emulator, own control branch (live, live2, live3). Lane 1 also owns the phone tunnel."
+        description: "Lane 1, 2, 3 or 4. Own server, own emulator, own control branch (live, live2, live3, live4). Lane 1 also owns the phone tunnel."
         type: string
         default: "1"
       apk_url:
@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       account:
-        description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5). Passwords come from Actions secrets LANE1_PASSWORD..LANE3_PASSWORD."
+        description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5, lane 4 blacklotus6). Passwords come from Actions secrets LANE1_PASSWORD..LANE4_PASSWORD."
         type: string
         default: ""
 permissions:
@@ -121,7 +121,7 @@ jobs:
           REPO: blacklotusdev8/blacklotus_conquer
           RUN_ID: ${{ github.run_id }}
           CHAINED: ${{ inputs.chained }}
-          LIVE_BRANCH: ${{ inputs.lane == '2' && 'live2' || inputs.lane == '3' && 'live3' || 'live' }}
+          LIVE_BRANCH: ${{ inputs.lane == '2' && 'live2' || inputs.lane == '3' && 'live3' || inputs.lane == '4' && 'live4' || 'live' }}
         run: |
           cp scripts/live_relay.sh /tmp/live_relay.sh
           setsid nohup bash /tmp/live_relay.sh > /tmp/relay.log 2>&1 < /dev/null &
@@ -134,8 +134,8 @@ jobs:
         env:
           LIVE: "1"
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
-          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || 'test1') }}
-          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || secrets.LANE1_PASSWORD }}
+          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'blacklotus6' || 'test1') }}
+          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || secrets.LANE1_PASSWORD }}
         with:
           api-level: 34
           arch: x86_64
