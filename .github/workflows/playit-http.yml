@@ -3,7 +3,7 @@ on: workflow_dispatch
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 20
     steps:
       - name: agent, http.server on 5816, same-job probes
         env:
@@ -17,21 +17,22 @@ jobs:
           (cd srv && nohup python3 -m http.server 5816 --bind 127.0.0.1 >/tmp/http.log 2>&1 &)
           sleep 1; echo "local: $(curl -s -m 5 http://127.0.0.1:5816/ | head -c 40)"
           nohup ./playit-agent --secret_path "$RUNNER_TEMP/psecret" -s start > "$RUNNER_TEMP/agent.log" 2>&1 &
-          for t in 240 300 360 420 480; do
+          sleep 420
+          for t in 420 480 540 600 660 720; do
             sleep 60
             echo "t=$t same-job curl: [$(curl -s -m 15 -i http://dismissed-feeder.tun.ply.gg:32762/ | head -c 80 | tr '\r\n' '  ')]"
           done
           echo "--- agent log (no udp, no secrets)"
-          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/agent.log" | grep -vE 'udp|secret' | cut -c1-220 | tail -40
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/agent.log" | grep -vE 'udp|secret|TooManyRequests|ping monitor|tunnel running' | cut -c1-220 | tail -60
           echo "--- local http log"; tail -10 /tmp/http.log
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - name: probe from a second job
         run: |
-          sleep 300
-          for i in 1 2 3 4; do
+          sleep 600
+          for i in 1 2 3 4 5 6; do
             echo "$(date +%T) curl: [$(curl -s -m 15 -i http://dismissed-feeder.tun.ply.gg:32762/ | head -c 80 | tr '\r\n' '  ')]"
             echo "$(date +%T) raw by ip: [$(printf 'GET / HTTP/1.0\r\n\r\n' | timeout 15 nc -w 8 147.185.221.218 32762 | head -c 60 | tr '\r\n' '  ')]"
             sleep 40
