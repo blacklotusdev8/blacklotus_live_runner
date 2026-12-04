@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       account:
-        description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5, lane 4 blacklotus6). Passwords come from Actions secrets LANE1_PASSWORD..LANE4_PASSWORD."
+        description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5, lane 4 lane4ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE4_PASSWORD."
         type: string
         default: ""
 permissions:
@@ -134,7 +134,7 @@ jobs:
         env:
           LIVE: "1"
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
-          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'blacklotus6' || 'test1') }}
+          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || secrets.LANE1_PASSWORD }}
         with:
           api-level: 34
