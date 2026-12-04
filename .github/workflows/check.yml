@@ -1,0 +1,34 @@
+name: check
+# cargo check plus unit tests for a ref of the private server repo. The public log shows only error and test-result lines
+# (no source excerpts); the full output stays in the runner's temp dir.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag of the private server repo"
+        type: string
+        default: main
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo check and test
+        working-directory: rust
+        run: |
+          git -C .. rev-parse --short HEAD
+          set +e
+          cargo test --release --lib > /tmp/test.log 2>&1
+          rc=$?
+          echo "cargo test exit code: $rc"
+          grep -E '^(error|warning: unused)|^ *--> |^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.log | head -80
+          exit $rc
