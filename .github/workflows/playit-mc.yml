@@ -1,0 +1,53 @@
+name: playit-mc
+on: workflow_dispatch
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: agent, logging tcp server on 5816, minecraft handshake probes
+        env:
+          PLAYIT_SECRET: ${{ secrets.PLAYIT_SECRET }}
+        run: |
+          umask 077
+          printf '%s' "$PLAYIT_SECRET" > "$RUNNER_TEMP/psecret"
+          curl -sL https://github.com/playit-cloud/playit-agent/releases/download/v0.15.26/playit-linux-amd64 -o playit-agent
+          chmod +x playit-agent
+          cat > srv.py <<'PY'
+          import socketserver,sys,time
+          class H(socketserver.BaseRequestHandler):
+              def handle(self):
+                  d=self.request.recv(200)
+                  print(time.strftime('%T'),'LOCAL GOT',self.client_address,d[:60].hex(),flush=True)
+                  self.request.sendall(b'HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nok\n')
+          socketserver.ThreadingTCPServer.allow_reuse_address=True
+          socketserver.ThreadingTCPServer(('127.0.0.1',5816),H).serve_forever()
+          PY
+          cat > probe.py <<'PY'
+          import socket,struct,time
+          def vi(n):
+              o=b''
+              while True:
+                  b=n&0x7f; n>>=7
+                  if n: o+=bytes([b|0x80])
+                  else: o+=bytes([b]); return o
+          host='dismissed-feeder.tun.ply.gg'; port=32762
+          def mc():
+              data=vi(0)+vi(47)+vi(len(host))+host.encode()+struct.pack('>H',port)+vi(1)
+              return vi(len(data))+data+vi(1)+b'\x00'
+          for kind,payload in (('mc-handshake+status',mc()),('http',b'GET / HTTP/1.0\r\n\r\n')):
+              try:
+                  s=socket.create_connection((host,port),timeout=10); s.sendall(payload); s.settimeout(8)
+                  try: r=s.recv(200)
+                  except Exception as e: r=('ERR '+repr(e)).encode()
+                  print(time.strftime('%T'),kind,'reply:',r[:80],flush=True)
+              except Exception as e: print(time.strftime('%T'),kind,'connect ERR',repr(e),flush=True)
+          PY
+          sed -i 's/^          //' srv.py probe.py
+          nohup python3 srv.py > srv.log 2>&1 &
+          nohup ./playit-agent --secret_path "$RUNNER_TEMP/psecret" -s start > "$RUNNER_TEMP/agent.log" 2>&1 &
+          sleep 120
+          for i in 1 2 3 4 5 6 7 8; do python3 probe.py; sleep 45; done
+          echo "--- local server log"; cat srv.log
+          echo "--- agent log (filtered)"
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/agent.log" | grep -vE 'udp|secret|TooManyRequests|ping monitor|tunnel running|agent registered' | cut -c1-220 | tail -40
