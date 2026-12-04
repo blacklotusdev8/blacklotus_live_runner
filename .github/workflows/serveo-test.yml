@@ -10,12 +10,13 @@ jobs:
           printf '%s\n' 'import socketserver,sys' 'class H(socketserver.BaseRequestHandler):' '    def handle(self):' '        d=self.request.recv(100)' '        self.request.sendall(b"PONG:"+d[:20]+b"\n")' 'socketserver.ThreadingTCPServer.allow_reuse_address=True' 'socketserver.ThreadingTCPServer(("127.0.0.1",5816),H).serve_forever()' > echo.py
           nohup python3 echo.py >/dev/null 2>&1 &
           sleep 1
-          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -R 0:localhost:5816 serveo.net > ssh.log 2>&1 &
-          sleep 15
+          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -p 443 -R0:localhost:5816 tcp@a.pinggy.io > ssh.log 2>&1 &
+          sleep 20
           cat ssh.log
-          P=$(grep -oE 'serveo.net:[0-9]+' ssh.log | head -1 | cut -d: -f2)
-          echo "port=[$P]"
+          P=$(grep -oE 'tcp://[a-z0-9.-]+:[0-9]+' ssh.log | head -1 | sed 's#.*:##')
+          H=$(grep -oE 'tcp://[a-z0-9.-]+:[0-9]+' ssh.log | head -1 | sed 's#tcp://##; s#:.*##')
+          echo "host=[$H] port=[$P]"
           if [ -n "$P" ]; then
-            r=$(printf 'ping-raw\n' | timeout 15 nc -w 8 serveo.net "$P" | head -c 60)
-            echo "serveo.net:$P => [$r]"
+            r=$(printf 'ping-raw\n' | timeout 15 nc -w 8 "$H" "$P" | head -c 60)
+            echo "$H:$P => [$r]"
           fi
