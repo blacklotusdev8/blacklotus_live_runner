@@ -127,6 +127,7 @@ jobs:
           setsid nohup bash /tmp/live_relay.sh > /tmp/relay.log 2>&1 < /dev/null &
           sleep 8; sed "s/$GH_TOKEN/***/g" /tmp/relay.log | tail -5
       - name: Emulator, login, then command loop
+        id: emu
         timeout-minutes: 345
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
@@ -145,3 +146,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu guest  -noaudio -no-boot-anim -camera-back none
           script: bash scripts/ci_run_game.sh
+      - name: Fail the job when the boot gate failed
+        # the emulator step keeps continue-on-error (a normal 6h window end is not a failure); a boot gate failure is
+        if: ${{ always() && steps.emu.outcome == 'failure' }}
+        run: |
+          if [ -f /tmp/relay/fail ]; then echo "BOOT GATE FAILED:"; cat /tmp/relay/fail; exit 1; fi
+          echo "emulator step ended with an error but no boot gate failure (window end or emulator error)"
