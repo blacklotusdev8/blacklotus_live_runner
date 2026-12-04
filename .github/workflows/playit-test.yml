@@ -11,13 +11,13 @@ jobs:
         run: |
           umask 077
           printf '%s' "$PLAYIT_SECRET" > "$RUNNER_TEMP/psecret"
-          curl -sL https://github.com/playit-cloud/playit-agent/releases/download/v2.1.0/playit-linux-amd64 -o playit-agent
+          curl -sL https://github.com/playit-cloud/playit-agent/releases/download/v0.15.26/playit-linux-amd64 -o playit-agent
           chmod +x playit-agent
           mkdir -p srv && echo hello-from-runner > srv/index.html
           for p in 18020 5816 19528 9547; do (cd srv && nohup python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 &); done
-          nohup ./playit-agent --secret-path "$RUNNER_TEMP/psecret" --socket-path "$RUNNER_TEMP/sock" -l "$RUNNER_TEMP/agent.log" >/dev/null 2>&1 &
+          nohup ./playit-agent --secret_path "$RUNNER_TEMP/psecret" -s start > "$RUNNER_TEMP/agent.log" 2>&1 &
           sleep 200
-          grep -E 'ERROR|WARN|tunnel state|New TCP' "$RUNNER_TEMP/agent.log" | cut -c1-200 | tail -25
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/agent.log" | grep -vE 'udp' | cut -c1-200 | tail -15
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -26,7 +26,7 @@ jobs:
         run: |
           sleep 75
           for h in dismissed-disappeared.tun.ply.gg:32762 dismissed-svn.tun.ply.gg:38058 dismissed-sovereign.tun.ply.gg:38059 dismissed-reminds.tun.ply.gg:38060; do
-            echo "$h => $(curl -s -m 15 http://$h/ | head -c 40) [curl exit ${PIPESTATUS[0]}]"
+            r=$(curl -s -m 15 http://$h/ | head -c 40); echo "$h => [$r]"
           done
           sleep 20
           for h in dismissed-svn.tun.ply.gg:38058; do echo "again $h => $(curl -s -m 15 http://$h/ | head -c 40)"; done
