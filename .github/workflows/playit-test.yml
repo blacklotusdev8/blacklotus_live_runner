@@ -3,7 +3,7 @@ on: workflow_dispatch
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - name: start agent and local servers
         env:
@@ -17,17 +17,17 @@ jobs:
           printf '%s\n' 'import socketserver,sys' 'class H(socketserver.BaseRequestHandler):' '    def handle(self):' '        d=self.request.recv(100)' '        self.request.sendall(b"PONG:"+d[:20]+b"\n")' 'socketserver.ThreadingTCPServer.allow_reuse_address=True' 'socketserver.ThreadingTCPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' > echo.py
           for p in 18020 5816 19528 9547; do nohup python3 echo.py $p >/dev/null 2>&1 & done
           nohup ./playit-agent --secret_path "$RUNNER_TEMP/psecret" -s start > "$RUNNER_TEMP/agent.log" 2>&1 &
-          sleep 200
+          sleep 460
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/agent.log" | grep -vE 'udp' | cut -c1-200 | tail -40
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - name: probe public ports
         run: |
-          sleep 75
+          sleep 330
           for h in dismissed-disappeared.tun.ply.gg:32762 dismissed-svn.tun.ply.gg:38058 dismissed-sovereign.tun.ply.gg:38059 dismissed-reminds.tun.ply.gg:38060; do
             r=$(printf 'ping-raw\n' | timeout 15 nc -w 8 ${h%:*} ${h#*:} | head -c 60); echo "$h => [$r]"
           done
-          sleep 20
+          sleep 60
           for h in dismissed-svn.tun.ply.gg:38058; do echo "again $h => $(curl -s -m 15 http://$h/ | head -c 40)"; done
