@@ -1,22 +1,32 @@
 name: serveo-test
 on: workflow_dispatch
 jobs:
-  t:
+  bore:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: reverse tunnel and raw probe
+      - name: bore.pub client and raw probe
         run: |
           printf '%s\n' 'import socketserver,sys' 'class H(socketserver.BaseRequestHandler):' '    def handle(self):' '        d=self.request.recv(100)' '        self.request.sendall(b"PONG:"+d[:20]+b"\n")' 'socketserver.ThreadingTCPServer.allow_reuse_address=True' 'socketserver.ThreadingTCPServer(("127.0.0.1",5816),H).serve_forever()' > echo.py
           nohup python3 echo.py >/dev/null 2>&1 &
-          sleep 1
-          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -p 443 -R0:localhost:5816 tcp@a.pinggy.io > ssh.log 2>&1 &
-          sleep 20
-          cat ssh.log
-          P=$(grep -oE 'tcp://[a-z0-9.-]+:[0-9]+' ssh.log | head -1 | sed 's#.*:##')
-          H=$(grep -oE 'tcp://[a-z0-9.-]+:[0-9]+' ssh.log | head -1 | sed 's#tcp://##; s#:.*##')
-          echo "host=[$H] port=[$P]"
+          curl -sL https://github.com/ekzhang/bore/releases/download/v0.5.2/bore-v0.5.2-x86_64-unknown-linux-musl.tar.gz | tar xz
+          nohup ./bore local 5816 --to bore.pub > bore.log 2>&1 &
+          sleep 15
+          cat bore.log
+          P=$(grep -oE 'bore.pub:[0-9]+' bore.log | head -1 | cut -d: -f2)
+          echo "port=[$P]"
           if [ -n "$P" ]; then
-            r=$(printf 'ping-raw\n' | timeout 15 nc -w 8 "$H" "$P" | head -c 60)
-            echo "$H:$P => [$r]"
+            r=$(printf 'ping-raw\n' | timeout 15 nc -w 8 bore.pub "$P" | head -c 60)
+            echo "bore.pub:$P => [$r]"
           fi
+  lhr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: localhost.run
+        run: |
+          printf '%s\n' 'import socketserver,sys' 'class H(socketserver.BaseRequestHandler):' '    def handle(self):' '        d=self.request.recv(100)' '        self.request.sendall(b"PONG:"+d[:20]+b"\n")' 'socketserver.ThreadingTCPServer.allow_reuse_address=True' 'socketserver.ThreadingTCPServer(("127.0.0.1",5816),H).serve_forever()' > echo.py
+          nohup python3 echo.py >/dev/null 2>&1 &
+          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -R 5816:localhost:5816 nokey@localhost.run > lhr.log 2>&1 &
+          sleep 20
+          cat lhr.log
