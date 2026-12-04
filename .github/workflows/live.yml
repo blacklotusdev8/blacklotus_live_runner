@@ -54,7 +54,12 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Build the server
         working-directory: rust
-        run: cargo build --release
+        run: |
+          # build identity: stamp the binary with the commit it is compiled from, so the lane log
+          # shows a real sha and a stale binary cannot pass for the dispatched ref
+          export CQ2_BUILD_SHA=$(git rev-parse HEAD)
+          echo "building $CQ2_BUILD_SHA"
+          cargo build --release
       - name: Fetch the APK (public MediaFire link)
         env:
           APK_PAGE: ${{ secrets.APK_PAGE_URL }}
