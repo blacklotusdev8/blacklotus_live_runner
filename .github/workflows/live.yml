@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       account:
-        description: "Override the lane account (lane 1 test1, lane 2 test2, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
+        description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
         type: string
         default: ""
 permissions:
@@ -134,8 +134,8 @@ jobs:
         env:
           LIVE: "1"
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
-          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'test2' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || 'test1') }}
-          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || secrets.LANE1_PASSWORD }}
+          CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || 'test1') }}
+          CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || secrets.LANE1_PASSWORD }}
         with:
           api-level: 34
           arch: x86_64
