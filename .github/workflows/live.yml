@@ -24,7 +24,7 @@ on:
       gpu:
         description: "Emulator GPU mode (guest = software, the default; swiftshader_indirect to test the Standard-mode FPS fallback)"
         type: string
-        default: "guest"
+        default: "swiftshader_indirect"
       account:
         description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
         type: string
