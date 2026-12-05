@@ -22,6 +22,20 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Walk grids (private release asset, for the real-grid tests)
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          TAG=maps-2026-12-03; NAME=walk-grids-2026-12-03.tgz
+          mkdir -p rust/data/maps
+          ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/$TAG" | jq -r ".assets[]? | select(.name==\"$NAME\") | .id" | head -1)
+          if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -o /tmp/wg.tgz "$API/releases/assets/$ID" && tar tzf /tmp/wg.tgz >/dev/null 2>&1; then
+            tar xzf /tmp/wg.tgz -C rust/data/maps
+            echo "walk grids: $(ls rust/data/maps/*.walk | wc -l) files"
+          else
+            echo "walk grids: none (real-grid tests will skip)"
+          fi
       - name: cargo check and test
         working-directory: rust
         run: |
@@ -31,4 +45,5 @@ jobs:
           rc=$?
           echo "cargo test exit code: $rc"
           grep -E '^(error|warning: unused)|^ *--> |^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.log | head -80
+          grep -E 'no walk grids|skipped' /tmp/test.log | head -5
           exit $rc
