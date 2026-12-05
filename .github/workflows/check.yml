@@ -43,21 +43,22 @@ jobs:
         run: |
           git -C .. rev-parse --short HEAD
           set +e
-          cargo test --release --lib > /tmp/test.log 2>&1
+          # --message-format=short: one line per diagnostic (file:line:col: error...) with no source
+          # excerpts. Server source must never land in this public repo's logs, so a red run prints
+          # only these header lines, never the rendered snippets.
+          cargo test --release --lib --message-format=short > /tmp/test.log 2>&1
           rc=$?
           echo "cargo test exit code: $rc"
-          # cargo errors are colored (CARGO_TERM_COLOR=always), so anchored greps (^error, ^ *-->) match
-          # nothing on a red build. Strip ANSI into a plain copy; every grep below uses it.
+          # cargo colors its output (CARGO_TERM_COLOR=always); strip ANSI so greps and logs are readable.
           sed -e 's/\x1b\[[0-9;]*m//g' /tmp/test.log > /tmp/test.plain
-          # A red run must say why: print the whole compiler/test output before the grep digest.
           if [ $rc -ne 0 ]; then
-            echo "----- full cargo output (/tmp/test.log, ANSI-stripped) -----"
-            cat /tmp/test.plain
-            echo "----- end full cargo output -----"
-            msg=$(tail -50 /tmp/test.plain | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
-            echo "::error title=cargo test failed (exit $rc)::last 50 lines of the cargo output:%0A$msg"
+            echo "----- errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/test.plain | sort -u
+            echo "----- end errors -----"
+            errs=$(grep -E 'error(\[|:)' /tmp/test.plain | sort -u | head -20 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
+            echo "::error title=cargo test failed (exit $rc)::$errs"
           fi
-          grep -E '^(error|warning: unused)|^ *--> |^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.plain | head -80
+          grep -E 'error(\[|:)|warning: unused|^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.plain | head -80
           # A failing test must print its reason: dump the whole failure section, assertion bodies included.
           if [ $rc -ne 0 ]; then
             echo "----- failure section (assertion bodies) -----"
