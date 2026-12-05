@@ -47,6 +47,12 @@ jobs:
           rc=$?
           echo "cargo test exit code: $rc"
           grep -E '^(error|warning: unused)|^ *--> |^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.log | head -80
+          # A failing test must print its reason: dump the whole failure section, assertion bodies included.
+          if [ $rc -ne 0 ]; then
+            echo "----- failure section (assertion bodies) -----"
+            sed -n '/^failures:/,$p' /tmp/test.log | head -200
+            echo "----- end failure section -----"
+          fi
           grep -E 'no walk grids|skipped' /tmp/test.log | head -5
           if grep -qE 'no walk grids|skipped' /tmp/test.log; then echo "SKIP IN CI: a skipped test is a failure"; rc=1; fi
           exit $rc
