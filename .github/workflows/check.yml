@@ -34,10 +34,12 @@ jobs:
             tar xzf /tmp/wg.tgz -C rust/data/maps
             echo "walk grids: $(ls rust/data/maps/*.walk | wc -l) files"
           else
-            echo "walk grids: none (real-grid tests will skip)"
+            echo "walk grids: FAILED to download (the real-grid tests need them)"; exit 1
           fi
       - name: cargo check and test
         working-directory: rust
+        env:
+          CQ2_CI: "1"
         run: |
           git -C .. rev-parse --short HEAD
           set +e
@@ -46,4 +48,5 @@ jobs:
           echo "cargo test exit code: $rc"
           grep -E '^(error|warning: unused)|^ *--> |^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.log | head -80
           grep -E 'no walk grids|skipped' /tmp/test.log | head -5
+          if grep -qE 'no walk grids|skipped' /tmp/test.log; then echo "SKIP IN CI: a skipped test is a failure"; rc=1; fi
           exit $rc
