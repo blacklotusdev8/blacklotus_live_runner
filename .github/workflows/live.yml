@@ -21,6 +21,10 @@ on:
         description: "Optional direct URL of a client APK to test instead of the MediaFire one (also leaves the publisher update servers reachable)"
         type: string
         default: ""
+      gpu:
+        description: "Emulator GPU mode (guest = software, the default; swiftshader_indirect to test the Standard-mode FPS fallback)"
+        type: string
+        default: "guest"
       account:
         description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
         type: string
@@ -149,7 +153,7 @@ jobs:
           disk-size: 4096M
           target: google_apis
           disable-animations: true
-          emulator-options: -no-metrics -no-window -no-snapshot -gpu guest  -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none
           script: bash scripts/ci_run_game.sh
       - name: Fail the job when the boot gate failed
         # the emulator step keeps continue-on-error (a normal 6h window end is not a failure); a boot gate failure is
