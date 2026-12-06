@@ -88,3 +88,22 @@ jobs:
           grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
           if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
           exit $fail
+      - name: NPC port check - a reference row on a drawable map that we do not carry fails this run
+        # No build, no server: reads the reference Npcs.txt, the client map table and rust/data/world.json (about 0.1 s).
+        # Last and always() so a red build or test never hides it. It prints map ids, NPC ids and cells only, no source.
+        if: always()
+        run: |
+          set +e
+          python3 tools/port_npcs.py --check > /tmp/npc.txt 2>&1; rc=$?
+          sed -n '1,4p' /tmp/npc.txt
+          if [ $rc -eq 0 ]; then
+            echo "NPC port check: $(grep '^carried:' /tmp/npc.txt)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 tools/port_npcs.py --all --dry-run > /tmp/npc_missing.txt 2>&1
+          grep -E '^map [0-9]+ .*adding +[1-9]|blocked cell:' /tmp/npc_missing.txt | head -60 > /tmp/npc_rows.txt
+          cat /tmp/npc_rows.txt
+          { echo "### NPC port check FAILED"; grep -E '^carried:|^check:' /tmp/npc.txt; echo; echo '    map, reference rows we do not carry (adding N):'; sed 's/^/    /' /tmp/npc_rows.txt; } >> "$GITHUB_STEP_SUMMARY"
+          errs=$( { grep -E '^carried:|^check:' /tmp/npc.txt; cat /tmp/npc_rows.txt; } | head -20 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
+          echo "::error title=NPC port check: reference rows on drawable maps are missing::$errs"
+          exit 1
