@@ -1,0 +1,77 @@
+name: bins
+# Runs the device-free e2e bins (scripts/e2e_device_free.txt of the private repo) against prepared servers.
+# check.yml only compiles bins; this is the job that executes them. One release build, then one fresh server per bin.
+# Public log: bin names, exit codes and pass/fail counts only. Full bin output goes to the private repo, branch "ci",
+# file results/bins-<sha>.txt.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Full sha (or branch) of the private server repo"
+        type: string
+        default: main
+      only:
+        description: "Space separated bin names to run; empty = every line of the list"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: bins
+  cancel-in-progress: false
+jobs:
+  bins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run the bins (quiet log)
+        env:
+          ONLY: ${{ inputs.only }}
+          CQ2_WEB_PORT: "0"
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          OUT=/tmp/bins; mkdir -p $OUT
+          (cd rust && cargo build --release --bins > $OUT/build.txt 2>&1); B=$?
+          echo "build exit $B"
+          [ $B = 0 ] || { echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
+          FAILED=0; n=0
+          while IFS='|' read -r bin prep envs args; do
+            bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
+            case "$bin" in \#*) continue;; esac
+            if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $bin "; then continue; fi
+            prep=$(echo "$prep" | xargs); envs=$(echo "$envs" | xargs); args=$(echo "$args" | xargs)
+            n=$((n+1))
+            env $envs PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
+            rc=$?
+            p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
+            echo "bin $bin exit $rc pass-lines $p fail-lines $f"
+            [ $rc = 0 ] || FAILED=$((FAILED+1))
+          done < scripts/e2e_device_free.txt
+          echo "bins run $n, failed $FAILED"
+          echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+      - name: Push the detail to the private repo (branch ci)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          mkdir -p /tmp/cipush && cd /tmp/cipush && git init -q
+          git config user.name ci-runner; git config user.email ci-runner@users.noreply.github.com
+          URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
+          git fetch -q "$URL" ci 2>/dev/null && git checkout -q -B ci FETCH_HEAD || git checkout -q --orphan ci
+          mkdir -p results
+          { echo "sha ${sha:-unknown} result ${result:-unknown} $(date -u +%FT%TZ)"
+            for f in /tmp/bins/*.txt; do echo "== $(basename $f)"; tail -80 "$f"; done; } > results/bins-${sha:-unknown}.txt
+          git add -A; git commit -qm "bins ${sha:-unknown} ${result:-unknown}"
+          git push -q "$URL" HEAD:ci 2>&1 | sed "s/${GH_TOKEN}/***/g" | tail -2
+      - name: Fail the job when anything failed
+        if: always()
+        run: '[ "${result:-FAIL}" = PASS ]'
