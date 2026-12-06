@@ -29,6 +29,18 @@ on:
         description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
         type: string
         default: ""
+      pass:
+        description: "Run the one-shot UI and nobility pass after boot instead of the live command loop (LIVE is left unset, so ci_run_game.sh runs past the live gate)"
+        type: boolean
+        default: false
+      hud:
+        description: "Which HUD the pass should expect: rail (right feature rail drawn, Rank at px 586,182) or collapsed (chevron px 538,20 expands the icon grid). Empty = photograph the screen and tap nothing."
+        type: string
+        default: ""
+      grid_rank:
+        description: "Rank cell in the expanded grid, as x,y in 640x320 pixels. Required for hud=collapsed, otherwise the pass stops after the grid shot."
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -141,7 +153,9 @@ jobs:
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          LIVE: "1"
+          LIVE: ${{ !inputs.pass && '1' || '' }}
+          HUD: ${{ inputs.hud }}
+          GRID_RANK: ${{ inputs.grid_rank }}
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
