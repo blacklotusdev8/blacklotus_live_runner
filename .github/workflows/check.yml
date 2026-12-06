@@ -42,6 +42,9 @@ jobs:
           CQ2_CI: "1"
         run: |
           git -C .. rev-parse --short HEAD
+          # bash runs this block with -e: a failing cargo command would end the step before the error headers are
+          # printed, leaving a red check with no reason in the log. Turn it off and exit with the accumulated status.
+          set +e
           # Two gates, because --lib alone hid a whole class of breakage: it never builds a bin, so a bin that no
           # longer compiles (a renamed type, a changed signature, a stale call after a rebase) passed a green check,
           # and a test that lives in tests/ instead of the lib was never run. Gate 1 builds every bin; gate 2 runs
