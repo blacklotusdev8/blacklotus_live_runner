@@ -169,6 +169,18 @@ jobs:
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none
           script: bash scripts/ci_run_game.sh
+      - name: Upload the pass screenshots
+        # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
+        # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z).
+        if: ${{ always() && inputs.pass }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pass-shots-lane${{ inputs.lane }}-${{ github.run_id }}
+          path: |
+            ci-out
+            rust/server.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: Fail the job when the boot gate failed
         # the emulator step keeps continue-on-error (a normal 6h window end is not a failure); a boot gate failure is
         if: ${{ always() && steps.emu.outcome == 'failure' }}
