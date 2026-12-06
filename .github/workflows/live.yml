@@ -42,7 +42,9 @@ on:
         type: string
         default: ""
       server_env:
-        description: "Extra environment for the server process, one KEY=VALUE per line (CQ2_QUEST_UNIT_OFFSET=20 and similar). Empty = none."
+        # Test switches only, e.g. CQ2_QUEST_UNIT_OFFSET=20 or CQ2_TRACE_KEY=/tmp/session.dump. Never a secret:
+        # this block is plaintext in the dispatch payload and in the run log. Secrets go in Actions secrets.
+        description: "Test switches for the server process, one KEY=VALUE per line (CQ2_QUEST_UNIT_OFFSET=20 and similar). Never a secret - it is plaintext in the dispatch payload and the run log. Empty = none."
         type: string
         default: ""
 permissions:
@@ -132,7 +134,8 @@ jobs:
           fi
       - name: Extra server env
         # one optional block of KEY=VALUE lines, appended to the job env so the server process picks them up.
-        # Empty by default, so an ordinary dispatch is unchanged. Never put a secret in here.
+        # Empty by default, so an ordinary dispatch is unchanged. Test switches only, never a secret: this block is
+        # plaintext in the dispatch payload and in the run log, so anything secret belongs in Actions secrets.
         if: ${{ inputs.server_env != '' }}
         env:
           SERVER_ENV: ${{ inputs.server_env }}
