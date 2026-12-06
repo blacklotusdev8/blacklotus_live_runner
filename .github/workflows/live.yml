@@ -41,6 +41,10 @@ on:
         description: "Rank cell in the expanded grid, as x,y in 640x320 pixels. Required for hud=collapsed, otherwise the pass stops after the grid shot."
         type: string
         default: ""
+      server_env:
+        description: "Extra environment for the server process, one KEY=VALUE per line (CQ2_QUEST_UNIT_OFFSET=20 and similar). Empty = none."
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -126,6 +130,13 @@ jobs:
           else
             echo "walk grids: none (old behavior)"
           fi
+      - name: Extra server env
+        # one optional block of KEY=VALUE lines, appended to the job env so the server process picks them up.
+        # Empty by default, so an ordinary dispatch is unchanged. Never put a secret in here.
+        if: ${{ inputs.server_env != '' }}
+        env:
+          SERVER_ENV: ${{ inputs.server_env }}
+        run: printf '%s\n' "$SERVER_ENV" >> "$GITHUB_ENV"
       - name: Start the server
         working-directory: rust
         env:
