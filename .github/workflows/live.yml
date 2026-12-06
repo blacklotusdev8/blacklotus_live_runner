@@ -144,6 +144,10 @@ jobs:
         working-directory: rust
         env:
           CQ2_TRACE: "1"
+          # The GM hook is disabled for every hero unless CQ2_GM names them (world.rs command()
+          # fails the allowed check and returns before it prints, while the hook still acks "ok").
+          # Two lanes lost a boot to that on 2026-12-06. "*" = every hero, private test server only.
+          CQ2_GM: "*"
           CQ2_GM_HTTP: "1"
           CQ2_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: |
