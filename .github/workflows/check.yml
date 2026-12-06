@@ -36,20 +36,36 @@ jobs:
           else
             echo "walk grids: FAILED to download (the real-grid tests need them)"; exit 1
           fi
-      - name: cargo check and test
+      - name: cargo build --bins, then test every target
         working-directory: rust
         env:
           CQ2_CI: "1"
         run: |
           git -C .. rev-parse --short HEAD
-          set +e
-          # --message-format=short: one line per diagnostic (file:line:col: error...) with no source
-          # excerpts. Server source must never land in this public repo's logs, so a red run prints
-          # only these header lines, never the rendered snippets.
-          cargo test --release --lib --message-format=short > /tmp/test.log 2>&1
+          # Two gates, because --lib alone hid a whole class of breakage: it never builds a bin, so a bin that no
+          # longer compiles (a renamed type, a changed signature, a stale call after a rebase) passed a green check,
+          # and a test that lives in tests/ instead of the lib was never run. Gate 1 builds every bin; gate 2 runs
+          # the whole target set (lib unit tests, each bin's unit tests, tests/).
+          # --message-format=short: one line per diagnostic (file:line:col: error...) with no source excerpts.
+          # Server source must never land in this public repo's logs, so a red run prints only these header lines,
+          # never the rendered snippets.
+          fail=0
+          cargo build --release --bins --message-format=short > /tmp/bins.log 2>&1
+          brc=$?
+          echo "cargo build --bins exit code: $brc"
+          # cargo colors its output (CARGO_TERM_COLOR=always); strip ANSI so greps and logs are readable.
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/bins.log > /tmp/bins.plain
+          if [ $brc -ne 0 ]; then
+            echo "----- bin build errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/bins.plain | sort -u
+            echo "----- end errors -----"
+            errs=$(grep -E 'error(\[|:)' /tmp/bins.plain | sort -u | head -20 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
+            echo "::error title=cargo build --bins failed (exit $brc)::$errs"
+            fail=1
+          fi
+          cargo test --release --message-format=short > /tmp/test.log 2>&1
           rc=$?
           echo "cargo test exit code: $rc"
-          # cargo colors its output (CARGO_TERM_COLOR=always); strip ANSI so greps and logs are readable.
           sed -e 's/\x1b\[[0-9;]*m//g' /tmp/test.log > /tmp/test.plain
           if [ $rc -ne 0 ]; then
             echo "----- errors (headers and locations only, no source) -----"
@@ -57,6 +73,7 @@ jobs:
             echo "----- end errors -----"
             errs=$(grep -E 'error(\[|:)' /tmp/test.plain | sort -u | head -20 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
             echo "::error title=cargo test failed (exit $rc)::$errs"
+            fail=1
           fi
           grep -E 'error(\[|:)|warning: unused|^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.plain | head -80
           # A failing test must print its reason: dump the whole failure section, assertion bodies included.
@@ -66,5 +83,5 @@ jobs:
             echo "----- end failure section -----"
           fi
           grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
-          if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; rc=1; fi
-          exit $rc
+          if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
+          exit $fail
