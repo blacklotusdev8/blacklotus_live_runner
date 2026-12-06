@@ -40,8 +40,8 @@ jobs:
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
           OUT=/tmp/bins; mkdir -p $OUT
           (cd rust && cargo build --release --bins > $OUT/build.txt 2>&1); B=$?
-          echo "build exit $B"
-          [ $B = 0 ] || { echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
+          echo "BUILD exit $B"
+          [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
           FAILED=0; n=0
           while IFS='|' read -r bin prep envs args; do
             bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
@@ -52,7 +52,8 @@ jobs:
             env $envs PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
             rc=$?
             p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
-            echo "bin $bin exit $rc pass-lines $p fail-lines $f"
+            st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
+            echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
             [ $rc = 0 ] || FAILED=$((FAILED+1))
           done < scripts/e2e_device_free.txt
           echo "bins run $n, failed $FAILED"
