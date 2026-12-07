@@ -4,8 +4,14 @@ name: prebuild
 # A lane dispatched on a new sha finds no prebuilt asset in the private repo's ci-bins release, so it dispatches
 # build.yml itself and waits about 20 minutes for the asset (live.yml, "Prebuilt server for this sha"). Ten lanes
 # doing that pay the same 20 minutes ten times, and a lane window is the scarce thing here, not runner minutes.
-# This job looks at the private main tip every 10 minutes and builds it when it has been stable for SETTLE_SECONDS
+# This job looks at the private main tip every 5 minutes and builds it when it has been stable for SETTLE_SECONDS
 # and has no asset yet, so a lane dispatched on a settled tip finds bins-<sha>.tgz and boots in install time.
+#
+# Tuned 2026-12-07 after a lane paid a 20-minute build nobody else needed: with a 600 s settle window and a
+# QUEUE_LIMIT of 2, this job stood down exactly when lanes were busy, which is the moment the asset is needed. It now
+# settles at 120 s (main moves every 1-2 minutes, so this is "as soon as the tip stops moving") and tolerates 6
+# queued or running runs. A lane that finds no asset no longer builds its own binary (live.yml fails loudly instead),
+# so the build has to happen here or in an explicit build.yml dispatch.
 #
 # Why a schedule and not a push trigger: the private repo's own Actions are billing-blocked, so nothing runs there
 # to dispatch this, and a public workflow cannot be woken by a private push without code running on the private
@@ -13,7 +19,7 @@ name: prebuild
 run-name: prebuild tip
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,8 +37,8 @@ jobs:
       - name: Build the tip if it is settled and has no asset
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          SETTLE_SECONDS: "600"
-          QUEUE_LIMIT: "2"
+          SETTLE_SECONDS: "120"
+          QUEUE_LIMIT: "6"
         run: |
           set -u
           api() { curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$1"; }

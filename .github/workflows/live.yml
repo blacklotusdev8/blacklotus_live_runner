@@ -215,12 +215,12 @@ jobs:
             fi
             case "${bstatus:-unknown}/${bconcl:--}" in
               completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
-                echo "case: build for $SHA ended $bconcl with no asset - falling through to a local build"
-                break;;
+                echo "::error title=build failed::the build for $SHA ended $bconcl and published no asset - fix that build (build.yml, ref $SHA); this lane will not compile its own binary"
+                exit 1;;
             esac
           done
-          echo "case: no asset for $SHA after ${waited}s - the local build below runs here"
-          echo "::warning title=local build::no asset for $SHA after ${waited}s; this lane compiles the server itself, about 20 minutes"
+          echo "::error title=no prebuilt asset::bins-$SHA.tgz is still missing after ${waited}s. A lane never compiles its own server: two lanes building the same sha is how they end up testing different binaries for one commit. Dispatch build.yml for $SHA (prebuild.yml does it within about five minutes of the tip settling) and re-dispatch this lane."
+          exit 1
       - name: Build the server
         working-directory: rust
         run: |
