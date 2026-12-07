@@ -71,6 +71,17 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Block the publisher's update host
+        # "New version detected, update now?" is a modal the client raises only when its update server answers,
+        # and it survives a relog and sits over a dimmed bar - the state two lanes lost a run to (2026-12-07).
+        # The client asks update1.yddzf.99.com (check/nextcheck, data/nextdata) and co.91.com (patch.shtml).
+        # Null-route both names on the box so no fetched APK can raise the prompt; the game itself connects to
+        # 170.33.9.35, which is untouched.
+        run: |
+          if ! grep -q "yddzf" /etc/hosts; then
+            echo "0.0.0.0 update1.yddzf.99.com co.91.com" | sudo tee -a /etc/hosts
+          fi
+          getent hosts update1.yddzf.99.com || echo "update host resolves to nothing (good)"
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift || true
