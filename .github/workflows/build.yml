@@ -41,6 +41,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Ref check - a short sha is a branch name to git
+        # actions/checkout only treats a raw sha as a sha at 40 characters; anything shorter becomes
+        # refs/heads/<ref>, the fetch fails and the run dies in checkout 40 s in with nothing compiled
+        # (2026-12-07, twice: refs/heads/84139ee2 and refs/heads/6bcc9b10). Fail here instead, by name.
+        run: |
+          REF="${{ inputs.ref }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha (git rev-parse $REF) or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
       - uses: actions/checkout@v4
         with:
           repository: blacklotusdev8/blacklotus_conquer
