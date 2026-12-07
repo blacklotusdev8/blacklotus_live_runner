@@ -54,7 +54,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: live-lane-${{ inputs.lane }}
+  # per lane, and a live session is never cancelled by a new dispatch: only a human cancels one.
+  # The `|| '1'` matters - a dispatch with no lane input means lane 1, and without it that run would sit in
+  # its own group ('live-lane-') beside an explicit lane: 1 dispatch of the same lane.
+  group: live-lane-${{ inputs.lane != '' && inputs.lane || '1' }}
   cancel-in-progress: false
 env:
   # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on
