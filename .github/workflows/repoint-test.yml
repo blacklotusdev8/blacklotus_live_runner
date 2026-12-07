@@ -22,6 +22,11 @@ on:
         default: ""
 permissions:
   contents: read
+env:
+  # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on
+  # every job, so no lane has to rediscover it. CARGO_INCREMENTAL=0 is a different symptom.
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   test:
     runs-on: ubuntu-latest
