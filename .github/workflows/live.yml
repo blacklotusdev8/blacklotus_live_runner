@@ -416,8 +416,27 @@ jobs:
           LANE: ${{ inputs.lane }}
         run: bash scripts/publish_private.sh pass-shots pass-shots-lane${LANE:-1}-$RUN_ID.tgz ci-out server.log rust/server.log
       - name: Fail the job when the boot gate failed
-        # the emulator step keeps continue-on-error (a normal 6h window end is not a failure); a boot gate failure is
-        if: ${{ always() && steps.emu.outcome == 'failure' }}
+        # The emulator step keeps continue-on-error because a normal window end is not a failure, but this step must
+        # not turn that into a green run. It fails on three things now, not one: a boot-gate failure file; an
+        # emulator step that errored before any client was read off the device; and a run that finished with no
+        # versionName at all. 2026-12-07, run 47844086028: the emulator action died in its own SDK download
+        # ("Premature EOF") and the run still reported success, because this step only ever looked for the failure
+        # file. A green run is only a green run if the step that did the work is green.
+        if: ${{ always() && steps.emu.outcome != 'skipped' }}
         run: |
+          set -u
+          OUTCOME="${{ steps.emu.outcome }}"
           if [ -f /tmp/relay/fail ]; then echo "BOOT GATE FAILED:"; cat /tmp/relay/fail; exit 1; fi
-          echo "emulator step ended with an error but no boot gate failure (window end or emulator error)"
+          if [ -s ci-out/client.txt ] && ! grep -q 'versionName=unknown' ci-out/client.txt; then
+            echo "lane evidence ok: $(cat ci-out/client.txt)"
+            if [ "$OUTCOME" = "failure" ]; then
+              echo "::notice title=lane::the emulator step ended non-zero after the client was read off the device - a window end, not a lane failure"
+            fi
+            exit 0
+          fi
+          if [ "$OUTCOME" = "failure" ]; then
+            echo "::error title=lane::the emulator step ended in an error before any client was read off the device; a lane that did not boot cannot report success"
+          else
+            echo "::error title=lane::no readable client on the device at the end of the run (ci-out/client.txt: $(cat ci-out/client.txt 2>/dev/null || echo missing))"
+          fi
+          exit 1
