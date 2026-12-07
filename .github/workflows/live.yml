@@ -107,7 +107,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           PROXY_MODE: ${{ inputs.proxy }}
-          BUILD_WAIT_SECONDS: "1200"
+          BUILD_WAIT_SECONDS: "1800"
         run: |
           set +e
           SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
@@ -141,6 +141,9 @@ jobs:
           fi
 
           echo "no prebuilt server for $SHA - asking the build workflow, then waiting for its asset"
+          # the run object's head_sha is THIS repo's commit, not the private sha the build checks out, so the only
+          # handle on "the build I just asked for" is that it was created after this moment
+          DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
             "$LANE_API/actions/workflows/build.yml/dispatches"
@@ -155,7 +158,7 @@ jobs:
             fi
             # a build for this sha that already ended without an asset means waiting longer cannot help
             state=$(curl -s "$LANE_API/actions/runs?per_page=30" \
-              | jq -r --arg s "$SHA" '[.workflow_runs[]? | select(.head_sha==$s and .name=="build")] | sort_by(.created_at) | last | "\(.status // "-") \(.conclusion // "-")"' 2>/dev/null)
+              | jq -r --arg t "$DISPATCHED_AT" '[.workflow_runs[]? | select(.name=="build" and .created_at >= $t)] | sort_by(.created_at) | last | "\(.status // "-") \(.conclusion // "-")"' 2>/dev/null)
             echo "  waited ${waited}s, build run for $SHA: ${state:-unknown}"
             case "$state" in
               completed*failure*|completed*cancelled*|completed*timed_out*|completed*startup_failure*)
