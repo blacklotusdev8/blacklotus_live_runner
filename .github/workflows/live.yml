@@ -182,6 +182,7 @@ jobs:
           fi
 
           echo "case: no asset for $SHA yet - asking the build workflow, then waiting for its asset"
+          echo "::notice title=no prebuilt asset::$SHA has no asset in ci-bins; dispatched build.yml and waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
           DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
@@ -198,6 +199,9 @@ jobs:
             # a build for this sha that already ended without an asset means waiting longer cannot help
             read -r brid bstatus bconcl <<< "$(build_state)"
             echo "  case: waiting on build $SHA - ${waited}s of ${BUILD_WAIT_SECONDS}s; build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--}"
+            if [ "$waited" -eq 30 ]; then
+              echo "::notice title=waiting on build::build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--} for $SHA; ${waited}s of ${BUILD_WAIT_SECONDS}s"
+            fi
             case "${bstatus:-unknown}/${bconcl:--}" in
               completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
                 echo "case: build for $SHA ended $bconcl with no asset - falling through to a local build"
@@ -205,6 +209,7 @@ jobs:
             esac
           done
           echo "case: no asset for $SHA after ${waited}s - the local build below runs here"
+          echo "::warning title=local build::no asset for $SHA after ${waited}s; this lane compiles the server itself, about 20 minutes"
       - name: Build the server
         working-directory: rust
         run: |
@@ -219,6 +224,7 @@ jobs:
             echo "using the prebuilt server for $CQ2_BUILD_SHA (built by the build workflow, sha baked in)"
             exit 0
           fi
+          echo "::notice title=building the server::compiling $CQ2_BUILD_SHA on the runner (no usable prebuilt asset)"
           cargo build --release
       - name: Fetch the APK (release asset first, MediaFire as the fallback)
         if: ${{ inputs.client != '1126' }}

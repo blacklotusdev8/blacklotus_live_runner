@@ -1,0 +1,81 @@
+name: prebuild
+# One build per settled tip, paid once for the whole project instead of once per lane.
+#
+# A lane dispatched on a new sha finds no prebuilt asset in the private repo's ci-bins release, so it dispatches
+# build.yml itself and waits about 20 minutes for the asset (live.yml, "Prebuilt server for this sha"). Ten lanes
+# doing that pay the same 20 minutes ten times, and a lane window is the scarce thing here, not runner minutes.
+# This job looks at the private main tip every 10 minutes and builds it when it has been stable for SETTLE_SECONDS
+# and has no asset yet, so a lane dispatched on a settled tip finds bins-<sha>.tgz and boots in install time.
+#
+# Why a schedule and not a push trigger: the private repo's own Actions are billing-blocked, so nothing runs there
+# to dispatch this, and a public workflow cannot be woken by a private push without code running on the private
+# side. The clock is the only trigger available.
+run-name: prebuild tip
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prebuild-tip
+  cancel-in-progress: false
+env:
+  LANE_API: https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner
+  PRIV_API: https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+jobs:
+  ensure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Build the tip if it is settled and has no asset
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SETTLE_SECONDS: "600"
+          QUEUE_LIMIT: "2"
+        run: |
+          set -u
+          api() { curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$1"; }
+
+          TIP=$(api "$PRIV_API/git/refs/heads/main" | jq -r '.object.sha // empty')
+          [ -n "$TIP" ] || { echo "prebuild: cannot read the private main tip"; exit 0; }
+
+          TIP_AT=$(api "$PRIV_API/commits/$TIP" | jq -r '.commit.committer.date // empty')
+          [ -n "$TIP_AT" ] || { echo "prebuild: tip $TIP has no committer date"; exit 0; }
+          AGE=$(( $(date -u +%s) - $(date -u -d "$TIP_AT" +%s) ))
+          echo "prebuild: private main tip $TIP, committed ${AGE}s ago"
+
+          if [ "$AGE" -lt "$SETTLE_SECONDS" ]; then
+            echo "prebuild: skipped - tip is ${AGE}s old, under the ${SETTLE_SECONDS}s settle window; a tip that is still moving gets its build when it settles"
+            exit 0
+          fi
+
+          RID=$(api "$PRIV_API/releases/tags/ci-bins" | jq -r '.id // empty')
+          if [ -n "$RID" ] && api "$PRIV_API/releases/$RID/assets?per_page=100" \
+               | jq -e --arg n "bins-$TIP.tgz" '.[]? | select(.name==$n)' >/dev/null; then
+            echo "prebuild: skipped - bins-$TIP.tgz already exists"
+            exit 0
+          fi
+
+          QUEUE=$(api "$LANE_API/actions/runs?per_page=100" | jq '[.workflow_runs[]? | select(.status=="queued" or .status=="in_progress")] | length')
+          if [ "${QUEUE:-0}" -gt "$QUEUE_LIMIT" ]; then
+            echo "prebuild: skipped - $QUEUE runs are queued or running (limit $QUEUE_LIMIT); a build now would make a lane wait longer, not shorter"
+            exit 0
+          fi
+
+          DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$TIP\"}}" \
+            "$LANE_API/actions/workflows/build.yml/dispatches")
+          echo "prebuild: reason=tip stable ${AGE}s, no asset for $TIP -> dispatched build.yml (http $code)"
+          echo "::notice title=prebuild::$TIP has been stable ${AGE}s and has no asset; dispatched build.yml (http $code)"
+
+          BRID=""
+          for i in $(seq 1 10); do
+            sleep 6
+            BRID=$(api "$LANE_API/actions/runs?per_page=30" | jq -r --arg s "$TIP" --arg t "$DISPATCHED_AT" \
+              '[.workflow_runs[]? | select(.name=="build" and .created_at >= $t and ((.display_title // "") | contains($s)))] | sort_by(.created_at) | last | .id // empty')
+            [ -n "$BRID" ] && break
+          done
+          echo "prebuild: build run ${BRID:-unknown} is building $TIP (reason: tip stable 10m, no asset)"
