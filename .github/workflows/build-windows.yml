@@ -73,7 +73,16 @@ jobs:
             exit 1
           fi
       - name: Package
+        env:
+          # the .env that ships must run without editing, so the database string goes in at package time and never
+          # touches this repo, its logs or the private tree
+          NEON: ${{ secrets.NEON_DATABASE_URL }}
         run: |
+          set -euo pipefail
+          if [ -z "${NEON:-}" ]; then
+            echo "::error title=no database string::secrets.NEON_DATABASE_URL is empty, and the zip has to run without editing"
+            exit 1
+          fi
           SHA=$(git rev-parse HEAD)
           echo "SHA=$SHA" >> "$GITHUB_ENV"
           OUT="gaucho-server-windows-x86_64-$SHA.zip"
@@ -83,6 +92,17 @@ jobs:
           cp -r rust/data /tmp/pkg/gaucho-server-windows/data
           cp docs/windows-server.md /tmp/pkg/gaucho-server-windows/README.md
           cp docs/windows-server-env.txt /tmp/pkg/gaucho-server-windows/.env
+          python3 - <<'PY'
+import os, pathlib
+p = pathlib.Path("/tmp/pkg/gaucho-server-windows/.env")
+u = os.environ["NEON"]
+t = p.read_text()
+assert "CQ2_DATABASE_URL=\n" in t, "the template lost its empty CQ2_DATABASE_URL line"
+p.write_text(t.replace("CQ2_DATABASE_URL=\n", "CQ2_DATABASE_URL=" + u + "\n", 1))
+print("database string written:", bool(u), "chars:", len(u))
+PY
+          grep -q '^CQ2_DATABASE_URL=postgres' /tmp/pkg/gaucho-server-windows/.env
+          echo "env: database line present, $(wc -l < /tmp/pkg/gaucho-server-windows/.env) lines"
           ( cd /tmp/pkg && zip -qr "/tmp/$OUT" gaucho-server-windows )
           echo "ZIP=/tmp/$OUT" >> "$GITHUB_ENV"
           ls -l "/tmp/$OUT"
