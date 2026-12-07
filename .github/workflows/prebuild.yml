@@ -13,6 +13,12 @@ name: prebuild
 # queued or running runs. A lane that finds no asset no longer builds its own binary (live.yml fails loudly instead),
 # so the build has to happen here or in an explicit build.yml dispatch.
 #
+# Schedule registration: a `schedule:` block is registered on the default branch when the file is pushed. This
+# comment exists to force that registration again on 2026-12-07 23:35 EET, because the repo had 0 `schedule` runs
+# out of 725 despite this cron existing since 13:22Z (docs/LIVE.md, "What a lane does when its sha has no prebuilt
+# asset"). If scheduled runs still do not appear within ~15 minutes, the clock is not available and the tip has to
+# be built by something else.
+#
 # Why a schedule and not a push trigger: the private repo's own Actions are billing-blocked, so nothing runs there
 # to dispatch this, and a public workflow cannot be woken by a private push without code running on the private
 # side. The clock is the only trigger available.
