@@ -220,19 +220,46 @@ jobs:
             exit 0
           fi
           cargo build --release
-      - name: Fetch the APK (public MediaFire link)
+      - name: Fetch the APK (release asset first, MediaFire as the fallback)
         if: ${{ inputs.client != '1126' }}
         env:
           APK_PAGE: ${{ secrets.APK_PAGE_URL }}
           APK_URL: ${{ inputs.apk_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_ASSET_TAG: client-mediafire
+          APK_ASSET_NAME: Gaucho-1.1.2.3-mediafire.apk
+          # the publisher's own 1.1.2.3 APK, pinned: the same bytes every lane has been getting from the file host
+          APK_SHA256: 9965ae73327cc8c3c85ae4b1f2518d54fdc6a90c6ef70fa0f35a9acebc606444
         run: |
           mkdir -p apk && cd apk
           if [ -n "$APK_URL" ]; then curl -sL "$APK_URL" -o Gaucho.apk; ls -la Gaucho.apk; exit 0; fi
+          # The release asset first: 355 MB from the CDN takes about 12 s, the file host took about 27 minutes
+          # (measured 2026-12-07: run 47805903381 was still on this step 27 minutes after dispatch, eleven steps
+          # behind it). The MediaFire link stays as the fallback and is checked against the same pin, so a client
+          # that changed under us fails here instead of quietly changing what every lane tests against.
+          url=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/$APK_ASSET_TAG" \
+            | jq -r --arg n "$APK_ASSET_NAME" '[.assets[]? | select(.name==$n)] | .[0].browser_download_url // empty')
+          if [ -n "$url" ] && curl -fsSL -o Gaucho.apk "$url" \
+             && [ "$(sha256sum Gaucho.apk | cut -d' ' -f1)" = "$APK_SHA256" ]; then
+            echo "client: release asset $APK_ASSET_NAME, sha256 verified"
+            ls -la Gaucho.apk
+            exit 0
+          fi
+          echo "client: release asset missing or not the pinned file - falling back to the MediaFire link"
+          rm -f Gaucho.apk
           page=$(curl -sL "$APK_PAGE")
           url=$(echo "$page" | grep -o 'https://download[^"]*mediafire.com[^"]*Gaucho.zip' | head -1)
+          if [ -z "$url" ]; then echo "::error title=no client::neither the release asset nor the MediaFire page gave a download"; exit 1; fi
           curl -sL "$url" -o Gaucho.zip
           unzip -o Gaucho.zip
           [ -f Gaucho.apk ] || cp "$(find . -name '*.apk' | head -1)" Gaucho.apk
+          got=$(sha256sum Gaucho.apk | cut -d' ' -f1)
+          if [ "$got" != "$APK_SHA256" ]; then
+            echo "::error title=client changed::the MediaFire link now serves sha256 $got, pinned $APK_SHA256 - the client every lane tests against changed, decide before installing it"
+            exit 1
+          fi
+          echo "client: MediaFire Gaucho.apk, sha256 verified"
       - name: Fetch the 1.1.2.6 client splits (public cq2-1126-local release)
         # The build the owner actually plays. Four splits, already patched to 127.0.0.1 and re-signed with the release
         # keystore, so nothing is patched here: ci_run_game.sh uninstalls the publisher copy and installs these with
