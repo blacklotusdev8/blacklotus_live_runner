@@ -4,6 +4,14 @@ name: proxy
 # per window (a drop shows as two nearly identical mixes of 0x2797/0x27c0 with no last packet); this lane gives
 # the ordered trace, so the packet the client dies on can be named.
 #
+# The cheap repro (2026-12-07, Ninja lane): log in, stand still, send `gm /help`. Three drops, three times
+# the same three lines - /help, a status clear, then "left (0 online)" - with the socket closing after the
+# command ran, so the client was connected when it executed. The mob pack was an artefact of using /help as a
+# marker. This trace does not need a mob: reach the world, send the command, read what the server sent just
+# before the close. That is a two-minute run instead of a twelve-minute one. The command has to come from the
+# client, so pass the taps that open its entry, or add a control channel here later; the run's own logcat and
+# the proxy log are both in the artifact.
+#
 # Same box as the emulator, no second lease: the client is repointed in memory to 10.0.2.2:<proxy_port>, the
 # emulator's view of the runner. Account (8020) and login (9528) reach the server directly on the same host;
 # only the game port (5816) is proxied, because that is the connection that carries the drop.
