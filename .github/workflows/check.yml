@@ -122,3 +122,68 @@ jobs:
           errs=$( { grep -E '^carried:|^check:' /tmp/npc.txt; cat /tmp/npc_rows.txt; } | head -20 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"}1')
           echo "::error title=NPC port check: reference rows on drawable maps are missing::$errs"
           exit 1
+  rune-wire:
+    # The rune families proved over the wire (docs/rune_wire.md, docs/rune_audit.md) as a regression check. It lives
+    # here because the private repo's own game-test workflow never starts a job (billing), so a proof kept there is a
+    # proof taken once. The bin list is scripts/rune_wire_bins.txt of the private repo, so adding a proof does not
+    # need a push to this repo. One fresh prepared server per bin, CQ2_E2E_TWO=1 on prepare so the two-hero proofs
+    # have their second fighter. Public log: bin names, exit codes and pass/fail line counts only - a bin's own
+    # output stays in the runner's temp dir.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the server and every bin once
+        working-directory: rust
+        run: |
+          set +e
+          cargo build --release --bins > /tmp/rw-build.log 2>&1; b=$?
+          echo "cargo build --bins exit code: $b"
+          if [ $b -ne 0 ]; then
+            sed -e 's/\x1b\[[0-9;]*m//g' /tmp/rw-build.log > /tmp/rw-build.plain
+            echo "----- bin build errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/rw-build.plain | sort -u | head -20
+            echo "----- end errors -----"
+            exit 1
+          fi
+      - name: Run the rune wire bins
+        env:
+          CQ2_E2E_TWO: "1"
+          CQ2_WEB_PORT: "0"
+        run: |
+          set +e
+          echo "sha $(git rev-parse --short HEAD)"
+          LIST=scripts/rune_wire_bins.txt
+          if [ ! -f "$LIST" ]; then
+            echo "::error title=rune wire job: $LIST is missing::the bin list lives in the private repo"
+            exit 1
+          fi
+          OUT=/tmp/rw; mkdir -p $OUT; : > $OUT/summary.txt
+          n=0; FAILED=0
+          while IFS= read -r bin; do
+            bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
+            case "$bin" in \#*) continue;; esac
+            n=$((n+1))
+            PROFILE=release PORT=$((5816 + n*10)) PREPARE=scripts/e2e_prepare.py \
+              timeout 1200 bash scripts/e2e_local.sh "$bin" > "$OUT/$bin.txt" 2>&1
+            rc=$?
+            p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
+            st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
+            echo "$st bin $bin exit $rc pass-lines $p fail-lines $f"
+            echo "$st $bin exit $rc pass $p fail $f" >> $OUT/summary.txt
+            [ $rc = 0 ] || FAILED=$((FAILED+1))
+          done < "$LIST"
+          echo "rune bins run $n, failed $FAILED"
+          { echo "### rune wire bins"; sed 's/^/    /' $OUT/summary.txt; echo; echo "run $n, failed $FAILED"; } >> "$GITHUB_STEP_SUMMARY"
+          # a red bin's own failed-check lines: numbers the server sent, never source
+          for t in $OUT/*.txt; do
+            case "$t" in */summary.txt) continue;; esac
+            if grep -q "FAIL" "$t"; then echo "----- $(basename $t) -----"; grep -E "FAIL" "$t" | head -10; fi
+          done
+          [ $n -gt 0 ] && [ $FAILED = 0 ]
