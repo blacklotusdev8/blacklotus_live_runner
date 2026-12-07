@@ -95,41 +95,75 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Prebuilt server for this sha (private release asset, from the build workflow)
-        # A sha that some lane or the build workflow already compiled is downloaded, not rebuilt: 22 minutes of
+        # A sha that some lane or the build workflow already compiled is downloaded, not rebuilt: 17-23 minutes of
         # cold release build is most of what makes dispatches queue. The asset carries the sha it was compiled
-        # from (bins-<sha>.tgz), so a wrong download cannot pass for the dispatched ref. No asset = build below.
+        # from (bins-<sha>.tgz), so a wrong download cannot pass for the dispatched ref.
+        #
+        # No asset yet: ask the build workflow, then WAIT for its asset instead of compiling the same sha here.
+        # Either way the lane is ready in about one build; the difference is that this builds the sha once instead
+        # of twice (measured 2026-12-07: lane 47791047209 built 23m12s while build 47791183805 built the same sha
+        # for 19m24s in parallel, and one of the two was thrown away). The wait is bounded and gives up early if
+        # the build run fails, so a broken build still falls through to the local build below.
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PROXY_MODE: ${{ inputs.proxy }}
+          BUILD_WAIT_SECONDS: "1200"
         run: |
           set +e
           SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          LANE_API=https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner
           T0=$(date +%s)
           mkdir -p rust/target/release
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
-          ID=""
-          if [ -n "$RID" ]; then
-            ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+
+          # one attempt: find the asset for this sha, download it, extract the bins this job needs
+          fetch_prebuilt() {
+            local id=""
+            [ -n "$RID" ] || return 1
+            id=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
               | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | .id' | head -1)
+            [ -n "$id" ] || return 1
+            curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || return 1
+            tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-server 2>/dev/null || return 1
+            # proxy mode needs the sniffer too: the asset carries every bin, but a missing member must not fail the extract
+            if [ "$PROXY_MODE" = "true" ]; then tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-proxy 2>/dev/null || true; fi
+            chmod +x rust/target/release/gaucho-server
+            return 0
+          }
+
+          if fetch_prebuilt; then
+            T1=$(date +%s)
+            echo "prebuilt server for $SHA: downloaded and extracted in $((T1-T0)) s (no build)"
+            echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+            exit 0
           fi
-          if [ -n "$ID" ]; then
-            if curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-                 -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-server 2>/dev/null; then
-              # proxy mode needs the sniffer too: the asset carries every bin, but a missing member must not fail the extract
-              if [ "${{ inputs.proxy }}" = "true" ]; then tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-proxy 2>/dev/null || true; fi
-              chmod +x rust/target/release/gaucho-server
-              T1=$(date +%s)
-              echo "prebuilt server for $SHA: downloaded and extracted in $((T1-T0)) s (no build)"
+
+          echo "no prebuilt server for $SHA - asking the build workflow, then waiting for its asset"
+          curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
+            "$LANE_API/actions/workflows/build.yml/dispatches"
+
+          waited=0
+          while [ "$waited" -lt "$BUILD_WAIT_SECONDS" ]; do
+            sleep 30; waited=$((waited+30))
+            if fetch_prebuilt; then
+              echo "prebuilt server for $SHA: arrived from the build workflow after ${waited} s (no local build)"
               echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
-            else
-              echo "prebuilt asset for $SHA is there but did not extract - building instead"
+              exit 0
             fi
-          else
-            echo "no prebuilt server for $SHA - building, and asking the build workflow to make one for the next lane"
-            curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
-              https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner/actions/workflows/build.yml/dispatches
-          fi
+            # a build for this sha that already ended without an asset means waiting longer cannot help
+            state=$(curl -s "$LANE_API/actions/runs?per_page=30" \
+              | jq -r --arg s "$SHA" '[.workflow_runs[]? | select(.head_sha==$s and .name=="build")] | sort_by(.created_at) | last | "\(.status // "-") \(.conclusion // "-")"' 2>/dev/null)
+            echo "  waited ${waited}s, build run for $SHA: ${state:-unknown}"
+            case "$state" in
+              completed*failure*|completed*cancelled*|completed*timed_out*|completed*startup_failure*)
+                echo "the build workflow for $SHA ended without an asset - building in this job"
+                break;;
+            esac
+          done
+          echo "no asset for $SHA after the wait - the build below runs here"
       - name: Build the server
         working-directory: rust
         run: |
