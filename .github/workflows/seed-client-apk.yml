@@ -1,0 +1,75 @@
+name: seed-client-apk
+# Fetch the publisher APK that every lane installs, from the MediaFire link, and publish it as an asset on this
+# repo's own release. A lane then pulls 355 MB from GitHub's CDN in seconds instead of spending about 27 minutes on
+# a file host - a third of a lane's life, on every run (measured 2026-12-07, run 47805903381 still on step 9 after
+# 27 minutes with eleven steps behind it).
+#
+# The sha256 is pinned, so if the publisher's link starts serving a different file this fails loudly instead of
+# quietly changing the client that every lane tests against. The MediaFire link stays the fallback in live.yml.
+run-name: seed client apk ${{ inputs.name }}
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Asset name to publish"
+        type: string
+        default: "Gaucho-1.1.2.3-mediafire.apk"
+      sha256:
+        description: "Expected sha256 of the publisher APK"
+        type: string
+        default: "9965ae73327cc8c3c85ae4b1f2518d54fdc6a90c6ef70fa0f35a9acebc606444"
+      tag:
+        description: "Release tag to publish under (created if it does not exist)"
+        type: string
+        default: "client-mediafire"
+permissions:
+  contents: write
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Fetch it from the MediaFire link and verify the sha256
+        env:
+          APK_PAGE: ${{ secrets.APK_PAGE_URL }}
+        run: |
+          set -uo pipefail
+          mkdir -p out && cd out
+          page=$(curl -sL "$APK_PAGE")
+          url=$(echo "$page" | grep -o 'https://download[^"]*mediafire.com[^"]*Gaucho.zip' | head -1)
+          if [ -z "$url" ]; then echo "::error title=no download link::the MediaFire page carried no Gaucho.zip link"; exit 1; fi
+          echo "downloading from the mediafire link"
+          curl -sL "$url" -o Gaucho.zip || { echo "::error title=download failed::curl could not fetch Gaucho.zip"; exit 1; }
+          unzip -o Gaucho.zip >/dev/null || { echo "::error title=unzip failed::Gaucho.zip did not open"; exit 1; }
+          apk=$(find . -name '*.apk' | head -1)
+          if [ -z "$apk" ]; then echo "::error title=no apk::the zip carried no .apk"; exit 1; fi
+          ls -l "$apk"
+          got=$(sha256sum "$apk" | cut -d' ' -f1)
+          echo "sha256 $got"
+          if [ "$got" != "${{ inputs.sha256 }}" ]; then
+            echo "::error title=sha256 mismatch::expected ${{ inputs.sha256 }}, got $got - the publisher's file changed; not publishing it as the lane client"
+            exit 1
+          fi
+          cp "$apk" "../${{ inputs.name }}"
+      - name: Publish it as a release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          API=https://api.github.com/repos/${{ github.repository }}
+          UP=https://uploads.github.com/repos/${{ github.repository }}
+          TAG="${{ inputs.tag }}"
+          NAME="${{ inputs.name }}"
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/$TAG" | jq -r '.id // empty')
+          if [ -z "$RID" ]; then
+            RID=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"Client APK for lanes (publisher build, pinned sha256)\",\"body\":\"The publisher APK every lane installs, seeded from the MediaFire link so a lane does not pull 355 MB from a file host on every run. Verified against a pinned sha256 at upload. live.yml prefers this asset and falls back to the MediaFire link.\"}" \
+              "$API/releases" | jq -r '.id // empty')
+          fi
+          if [ -z "$RID" ]; then echo "::error title=no release::could not create or find release $TAG"; exit 1; fi
+          AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
+          if [ -n "$AID" ]; then curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$AID"; echo "replaced the existing $NAME"; fi
+          R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$NAME" "$UP/releases/$RID/assets?name=$NAME")
+          echo "$R" | jq -r '"uploaded \(.name // "?") \(.size // "?") bytes, state \(.state // .message // "?")"'
+          echo "$R" | jq -e '.state == "uploaded"' >/dev/null || { echo "::error title=upload failed::the asset did not reach state uploaded"; exit 1; }
