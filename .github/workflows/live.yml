@@ -74,6 +74,40 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Prebuilt server for this sha (private release asset, from the build workflow)
+        # A sha that some lane or the build workflow already compiled is downloaded, not rebuilt: 22 minutes of
+        # cold release build is most of what makes dispatches queue. The asset carries the sha it was compiled
+        # from (bins-<sha>.tgz), so a wrong download cannot pass for the dispatched ref. No asset = build below.
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          T0=$(date +%s)
+          mkdir -p rust/target/release
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          ID=""
+          if [ -n "$RID" ]; then
+            ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | .id' | head -1)
+          fi
+          if [ -n "$ID" ]; then
+            if curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+                 -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-server 2>/dev/null; then
+              chmod +x rust/target/release/gaucho-server
+              T1=$(date +%s)
+              echo "prebuilt server for $SHA: downloaded and extracted in $((T1-T0)) s (no build)"
+              echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+            else
+              echo "prebuilt asset for $SHA is there but did not extract - building instead"
+            fi
+          else
+            echo "no prebuilt server for $SHA - building, and asking the build workflow to make one for the next lane"
+            curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
+              https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner/actions/workflows/build.yml/dispatches
+          fi
       - name: Build the server
         working-directory: rust
         run: |
@@ -81,6 +115,10 @@ jobs:
           # shows a real sha and a stale binary cannot pass for the dispatched ref
           export CQ2_BUILD_SHA=$(git rev-parse HEAD)
           echo "building $CQ2_BUILD_SHA"
+          if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x target/release/gaucho-server ]; then
+            echo "using the prebuilt server for $CQ2_BUILD_SHA (built by the build workflow, sha baked in)"
+            exit 0
+          fi
           cargo build --release
       - name: Fetch the APK (public MediaFire link)
         env:

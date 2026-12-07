@@ -1,0 +1,128 @@
+name: build
+# One release build per sha, published where the lanes can fetch it: the private repo's own release tag
+# `ci-bins`, one asset per sha (bins-<sha>.tgz: gaucho-server and every e2e bin).
+#
+# Why the private repo and not an artifact or a cache here: this repo is public, and both artifacts and
+# action caches in a public repo are readable by anyone with a GitHub account and read access, which is
+# everyone. A release asset on the private repo is readable only with PRIVATE_REPO_TOKEN, the same way the
+# walk grids already travel. Nothing about the private tree lands in this repo or its logs: the build
+# output goes to a file and only error headers are printed.
+#
+# A lane that dispatches a sha somebody already built downloads the asset instead of paying the build.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full sha of the private server repo"
+        type: string
+        default: main
+      force:
+        description: "Rebuild even when the asset for this sha already exists"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ inputs.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Is there already an asset for this sha?
+        id: have
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          NAME="bins-$SHA.tgz"; echo "name=$NAME" >> "$GITHUB_ENV"
+          echo "sha $SHA, asset $NAME"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          FOUND=""
+          if [ -n "$RID" ]; then
+            FOUND=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | "\(.id) \(.size)"' | head -1)
+          fi
+          if [ -n "$FOUND" ] && [ "$FORCE" != "true" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            echo "already built: asset $NAME exists (${FOUND#* } bytes) - nothing to do"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            echo "no usable asset yet for $SHA - building"
+          fi
+      - name: Build the server and every bin
+        if: steps.have.outputs.skip != '1'
+        working-directory: rust
+        run: |
+          set +e
+          # the lane judges a build by the `[BUILD] sha=` line, which is option_env!(CQ2_BUILD_SHA) compiled in,
+          # so the sha is baked here: a prebuilt binary cannot pass for another commit's build
+          export CQ2_BUILD_SHA=$(git rev-parse HEAD)
+          echo "building $CQ2_BUILD_SHA"
+          T0=$(date +%s)
+          cargo build --release --bins > /tmp/build.log 2>&1; rc=$?
+          T1=$(date +%s)
+          echo "build seconds: $((T1-T0)) (exit $rc)"
+          if [ $rc -ne 0 ]; then
+            sed -e 's/\x1b\[[0-9;]*m//g' /tmp/build.log > /tmp/build.plain
+            echo "----- build errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/build.plain | sort -u | head -20
+            echo "----- end errors -----"
+            exit 1
+          fi
+      - name: Pack and publish the asset
+        if: steps.have.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          cd rust/target/release
+          # every bin plus the server: the lane needs gaucho-server, bins.yml needs the bins, and one archive
+          # keeps the two from ever being different builds of the same sha
+          ls -1 | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && [ ! -L "$f" ] && echo "$f"; done > /tmp/exes.txt
+          grep -qx gaucho-server /tmp/exes.txt || { echo "gaucho-server missing from target/release"; exit 1; }
+          echo "packing $(wc -l < /tmp/exes.txt) executables"
+          tar czf /tmp/"$name" -T /tmp/exes.txt
+          ls -l /tmp/"$name"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          UP=https://uploads.github.com/repos/blacklotusdev8/blacklotus_conquer
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          if [ -z "$RID" ]; then
+            RID=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -d '{"tag_name":"ci-bins","name":"ci-bins","body":"Release builds of gaucho-server and the e2e bins, one asset per sha, published by the public runner build workflow."}' \
+              "$API/releases" | jq -r '.id // empty')
+          fi
+          [ -n "$RID" ] || { echo "could not create or find the ci-bins release"; exit 1; }
+          AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+            | jq -r --arg n "$name" '.assets[]? | select(.name==$n) | .id' | head -1)
+          [ -n "$AID" ] && curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$AID"
+          R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
+            --data-binary @/tmp/"$name" "$UP/releases/$RID/assets?name=$name")
+          echo "$R" | jq -r '"uploaded \(.name // "?") \(.size // "?") bytes, state \(.state // .message // "?")"'
+      - name: Download it back, the way a lane will, and time it
+        if: steps.have.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          T0=$(date +%s)
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+            | jq -r --arg n "$name" '.assets[]? | select(.name==$n) | .id' | head -1)
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            -o /tmp/back.tgz "$API/releases/assets/$ID"
+          T1=$(date +%s)
+          tar tzf /tmp/back.tgz > /dev/null && echo "download+verify seconds: $((T1-T0)), $(ls -l /tmp/back.tgz | awk '{print $5}') bytes"
+          echo "a lane pays about $((T1-T0)) s here instead of the build"
+          { echo "### build $name"; echo; echo "    build: $(grep -c . /tmp/exes.txt 2>/dev/null || echo 0) executables"; echo "    download+verify: $((T1-T0)) s"; } >> "$GITHUB_STEP_SUMMARY"

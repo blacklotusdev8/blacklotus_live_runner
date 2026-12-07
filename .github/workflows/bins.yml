@@ -31,6 +31,32 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Prebuilt server and bins for this sha (private release asset)
+        # Same asset the live lanes use: one release build per sha, downloaded instead of rebuilt. Missing
+        # asset = the build below runs as before.
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          mkdir -p rust/target/release
+          T0=$(date +%s)
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          ID=""
+          if [ -n "$RID" ]; then
+            ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | .id' | head -1)
+          fi
+          if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+               -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null; then
+            chmod +x rust/target/release/*
+            T1=$(date +%s)
+            echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
+            echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+          else
+            echo "no prebuilt asset for $SHA - the build below runs"
+          fi
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}
@@ -39,7 +65,11 @@ jobs:
           set +e
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
           OUT=/tmp/bins; mkdir -p $OUT
-          (cd rust && cargo build --release --bins > $OUT/build.txt 2>&1); B=$?
+          if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
+            echo "BUILD skipped: using the prebuilt asset for this sha"; B=0
+          else
+            (cd rust && cargo build --release --bins > $OUT/build.txt 2>&1); B=$?
+          fi
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
           FAILED=0; n=0
