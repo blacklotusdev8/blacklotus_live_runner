@@ -93,14 +93,14 @@ jobs:
           cp docs/windows-server.md /tmp/pkg/gaucho-server-windows/README.md
           cp docs/windows-server-env.txt /tmp/pkg/gaucho-server-windows/.env
           python3 - <<'PY'
-import os, pathlib
-p = pathlib.Path("/tmp/pkg/gaucho-server-windows/.env")
-u = os.environ["NEON"]
-t = p.read_text()
-assert "CQ2_DATABASE_URL=\n" in t, "the template lost its empty CQ2_DATABASE_URL line"
-p.write_text(t.replace("CQ2_DATABASE_URL=\n", "CQ2_DATABASE_URL=" + u + "\n", 1))
-print("database string written:", bool(u), "chars:", len(u))
-PY
+          import os, pathlib
+          p = pathlib.Path("/tmp/pkg/gaucho-server-windows/.env")
+          u = os.environ["NEON"]
+          t = p.read_text()
+          assert "CQ2_DATABASE_URL=\n" in t, "the template lost its empty CQ2_DATABASE_URL line"
+          p.write_text(t.replace("CQ2_DATABASE_URL=\n", "CQ2_DATABASE_URL=" + u + "\n", 1))
+          print("database string written:", bool(u), "chars:", len(u))
+          PY
           grep -q '^CQ2_DATABASE_URL=postgres' /tmp/pkg/gaucho-server-windows/.env
           echo "env: database line present, $(wc -l < /tmp/pkg/gaucho-server-windows/.env) lines"
           ( cd /tmp/pkg && zip -qr "/tmp/$OUT" gaucho-server-windows )
