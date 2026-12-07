@@ -88,6 +88,21 @@ jobs:
           grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
           if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
           exit $fail
+      - name: Map list import check - world.json and docs/map-list-spawns.md against the reference's Monsters<map>.txt
+        # No build, no server: the tool reads c# code/Data/MonsterSpawns/Monsters<map>.txt, the walk grids and
+        # world.json (about 1 s). A line we import but do not carry, a lost list row, or a stale doc fails here.
+        # The output is map ids and counts only, no source.
+        if: always()
+        run: |
+          set +e
+          python3 tools/test_import_map_lists.py > /tmp/maplists_test.txt 2>&1; t=$?
+          tail -4 /tmp/maplists_test.txt
+          python3 tools/import_map_lists.py --check > /tmp/maplists.txt 2>&1; c=$?
+          sed -n '1,12p' /tmp/maplists.txt
+          { echo '### map list import'; grep -E '^map [0-9]+:|^Totals:|^check:' /tmp/maplists.txt; echo; tail -3 /tmp/maplists_test.txt; } >> "$GITHUB_STEP_SUMMARY"
+          if [ $t = 0 ] && [ $c = 0 ]; then echo 'map list import check: PASS'; exit 0; fi
+          echo "::error title=map list import check failed (tests exit $t, check exit $c)::tools/test_import_map_lists.py or tools/import_map_lists.py --check failed; see the step log"
+          exit 1
       - name: NPC port check - a reference row on a drawable map that we do not carry fails this run
         # No build, no server: reads the reference Npcs.txt, the client map table and rust/data/world.json (about 0.1 s).
         # Last and always() so a red build or test never hides it. It prints map ids, NPC ids and cells only, no source.
