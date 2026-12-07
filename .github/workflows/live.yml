@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       api:
-        description: "Emulator API level (default 34). 27 with arch=x86 is the only image here that carries 32-bit ARM translation (libhoudini), which an armeabi-v7a client needs"
+        description: "Emulator API level (default 34). Note: android-27 google_apis x86 was measured NOT to support armeabi-v7a (run 47863632131: 'ABI armeabi-v7a not supported on this device'), so no x86 image here can install the ARM-only 1.1.2.6 client"
         type: string
         default: "34"
       arch:
