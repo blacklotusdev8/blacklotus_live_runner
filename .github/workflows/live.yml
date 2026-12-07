@@ -41,6 +41,10 @@ on:
         description: "Rank cell in the expanded grid, as x,y in 640x320 pixels. Required for hud=collapsed, otherwise the pass stops after the grid shot."
         type: string
         default: ""
+      proxy:
+        description: "Trace the client's own game connection through rust/src/bin/gaucho-proxy.rs: the game port is reversed to the proxy on the host, everything else is unchanged. Artifact: proxy-trace-<run id>."
+        type: string
+        default: "false"
       server_env:
         # Test switches only, e.g. CQ2_QUEST_UNIT_OFFSET=20 or CQ2_TRACE_KEY=/tmp/session.dump. Never a secret:
         # this block is plaintext in the dispatch payload and in the run log. Secrets go in Actions secrets.
@@ -208,6 +212,17 @@ jobs:
           # accounts and heroes live in Neon (secret NEON_DATABASE_URL, never printed). Restart loop: the live restart only kills the server.
           touch /tmp/supervised
           setsid nohup bash -c 'while true; do ./target/release/gaucho-server >> ../server.log 2>&1; sleep 1; done' > /dev/null 2>&1 < /dev/null &
+      - name: Start the packet proxy
+        # Only in proxy mode. The client is untouched: ci_run_game.sh reverses guest 5816 to this port instead of to
+        # the server, so the game connection passes through the sniffer and every packet is logged with opcode and
+        # size in order. The server's own counters are per window, so a drop shows as two nearly identical mixes.
+        if: ${{ inputs.proxy == 'true' }}
+        working-directory: rust
+        run: |
+          PROXY_PORT=16008 TARGET_SERVER=127.0.0.1:5816 setsid nohup ./target/release/gaucho-proxy > /tmp/proxy.out 2>&1 < /dev/null &
+          sleep 3
+          head -20 /tmp/proxy.out
+          ss -ltn | grep -q ":16008 " && echo "proxy listening on 16008"
       - name: Start the relay
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
@@ -229,6 +244,7 @@ jobs:
           HUD: ${{ inputs.hud }}
           GRID_RANK: ${{ inputs.grid_rank }}
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
+          PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
         with:
@@ -241,6 +257,16 @@ jobs:
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none
           script: bash scripts/ci_run_game.sh
+      - name: Upload the packet trace
+        if: ${{ always() && inputs.proxy == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: proxy-trace-${{ github.run_id }}
+          path: |
+            rust/tools/logs
+            /tmp/proxy.out
+            server.log
+          retention-days: 7
       - name: Upload the pass screenshots
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z).
