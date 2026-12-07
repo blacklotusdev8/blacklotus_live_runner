@@ -25,6 +25,14 @@ on:
         description: "Optional direct URL of a client APK to test instead of the MediaFire one (also leaves the publisher update servers reachable)"
         type: string
         default: ""
+      api:
+        description: "Emulator API level (default 34). 27 with arch=x86 is the only image here that carries 32-bit ARM translation (libhoudini), which an armeabi-v7a client needs"
+        type: string
+        default: "34"
+      arch:
+        description: "Emulator ABI (default x86_64). Use x86 with api=27 for a 32-bit ARM client"
+        type: string
+        default: "x86_64"
       client:
         description: "Which client to install: empty = the MediaFire Gaucho.apk every lane has used; 1126 = the patched 1.1.2.6 split bundle from the public cq2-1126-local release (four splits, ini already 127.0.0.1:8020 and autoupdate 127.0.0.1:9547)."
         type: string
@@ -333,8 +341,8 @@ jobs:
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
         with:
-          api-level: 34
-          arch: x86_64
+          api-level: ${{ inputs.api || '34' }}
+          arch: ${{ inputs.arch || 'x86_64' }}
           cores: 4
           ram-size: 4096M
           disk-size: 4096M
