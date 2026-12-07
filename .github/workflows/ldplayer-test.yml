@@ -2,6 +2,12 @@ name: ldplayer-test
 # Feasibility: install LDPlayer 9 on a windows-latest GitHub runner, boot an instance,
 # install the official 1.1.2.6 client (XAPK splits), launch it, screenshot.
 # No server code in this repo. Client-side redirect (nat_redirect.sh) is applied only if root works.
+# Artifact exception (2026-12-07): no secrets here on purpose - this job installs LDPlayer from the vendor site
+# and runs the publisher's XAPK, so it must not hold a token that reads the private repo. Its artifacts are the
+# client's own boot screenshots and logcat, client-side files the job wrote itself, which is allowed. The line is
+# SERVER-SIDE output: a packet trace, a server log, or a screenshot of the world - those go to the private repo
+# (scripts/publish_private.sh, used by live.yml), never to an artifact here, because artifacts on a public repo
+# are downloadable by any GitHub account.
 on:
   workflow_dispatch:
     inputs:

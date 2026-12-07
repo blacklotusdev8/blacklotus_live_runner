@@ -2,6 +2,13 @@ name: repoint-test
 # Runs the official client build in an emulator, rewrites the server address in the client's memory
 # after it has loaded its server list, and checks whether the client opens a TCP connection to a
 # listener on the runner. No server code or secrets. Artifacts are private (login-only), 3 days.
+# Artifact exception (2026-12-07): this job holds no secrets on purpose - it downloads an APK from apkpure and
+# runs it in an emulator, so a token that reads the private repo does not belong in it. Its `out` artifact is
+# therefore client-side files the job wrote itself, which is allowed. The line is SERVER-SIDE output: a packet
+# trace, a server log, or a screenshot of the world - those go to the private repo (scripts/publish_private.sh,
+# used by live.yml), never to an artifact here, because artifacts on a public repo are downloadable by any
+# GitHub account. And out/server_conn.log is NOT a server log: it is the dummy listener's log, recording whether
+# the patched client opened a TCP connection to the runner.
 on:
   workflow_dispatch:
     inputs:
