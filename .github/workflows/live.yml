@@ -115,6 +115,8 @@ jobs:
           if [ -n "$ID" ]; then
             if curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
                  -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-server 2>/dev/null; then
+              # proxy mode needs the sniffer too: the asset carries every bin, but a missing member must not fail the extract
+              if [ "${{ inputs.proxy }}" = "true" ]; then tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-proxy 2>/dev/null || true; fi
               chmod +x rust/target/release/gaucho-server
               T1=$(date +%s)
               echo "prebuilt server for $SHA: downloaded and extracted in $((T1-T0)) s (no build)"
@@ -135,7 +137,10 @@ jobs:
           # shows a real sha and a stale binary cannot pass for the dispatched ref
           export CQ2_BUILD_SHA=$(git rev-parse HEAD)
           echo "building $CQ2_BUILD_SHA"
-          if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x target/release/gaucho-server ]; then
+          # proxy mode is the one case where the prebuilt server alone is not enough: the sniffer has to exist too,
+          # and a prebuilt download leaves no target/ to compile it from, so fall through to a build if it is missing
+          if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x target/release/gaucho-server ] \
+             && { [ "${{ inputs.proxy }}" != "true" ] || [ -x target/release/gaucho-proxy ]; }; then
             echo "using the prebuilt server for $CQ2_BUILD_SHA (built by the build workflow, sha baked in)"
             exit 0
           fi
@@ -262,10 +267,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: proxy-trace-${{ github.run_id }}
+          # the sniffer runs with working-directory: rust and logs to ../tools/logs, i.e. <repo>/tools/logs, NOT
+          # rust/tools/logs - an artifact path of rust/tools/logs matches nothing and the trace is lost with the box
           path: |
-            rust/tools/logs
+            tools/logs
             /tmp/proxy.out
             server.log
+          if-no-files-found: error
           retention-days: 7
       - name: Upload the pass screenshots
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
