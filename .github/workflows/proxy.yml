@@ -34,6 +34,10 @@ on:
         description: "Port the proxy listens on (the emulator sees it as 10.0.2.2:PORT)"
         type: string
         default: "16008"
+      swap_lib:
+        description: "Replace the x86 helper lib with the arm one before signing (the repoint-test recipe; it SIGSEGV'd the client in run 47787130529, so default off)"
+        type: string
+        default: "false"
       xapk_url:
         type: string
         default: "https://d.apkpure.net/b/XAPK/com.Tq.CQ2ClientAndroid?version=latest"
@@ -66,6 +70,7 @@ jobs:
           ls -la c.xapk | tee ../out/xapk_size.txt; unzip -qo c.xapk; rm c.xapk; ls -la
           cat manifest.json 2>/dev/null | head -c 1500 | tee ../out/manifest_head.txt || true
       - name: Replace the x86 helper lib by the arm one and re-sign
+        if: ${{ inputs.swap_lib == 'true' }}
         run: |
           cd x
           python3 - <<'PY'
@@ -87,54 +92,19 @@ jobs:
             mv s_$f.apk $f.apk; rm a_$f.apk
           done
           $BT/aapt2 dump badging com.Tq.CQ2ClientAndroid.apk | grep -E "package:|versionName" | tee ../out/version.txt
-      - name: Build the memory patcher (x86_64, static)
+      - name: Redirect the client's server addresses to this box (no memory patching)
+        # The memory patcher (the repoint-test recipe) crashed the client in a pool thread before it read its
+        # server list: three pids in a row, SIGSEGV in `pool-18-thread-` (run 47787130529), so there was nothing
+        # to patch. The client's addresses are just packets on this host: REDIRECT them in the kernel instead.
+        # Account 8020 and login 9528 land on our server; game 16008 lands on the proxy, which forwards to 5816
+        # and logs every packet both directions.
         run: |
-          cat > patcher.c <<'C'
-          // usage: patcher PID OLD NEW  -> replaces OLD with NEW (NUL padded) in rw anonymous/heap regions
-          #define _GNU_SOURCE
-          #include <stdio.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include <fcntl.h>
-          #include <unistd.h>
-          int main(int argc, char **argv) {
-            if (argc < 4) return 2;
-            const char *old = argv[2], *nw = argv[3];
-            size_t ol = strlen(old), nl = strlen(nw);
-            if (nl > 31) return 3;
-            char path[64]; snprintf(path, sizeof path, "/proc/%s/maps", argv[1]);
-            FILE *m = fopen(path, "r"); if (!m) return 4;
-            snprintf(path, sizeof path, "/proc/%s/mem", argv[1]);
-            int fd = open(path, O_RDWR); if (fd < 0) return 5;
-            char line[512]; int count = 0;
-            size_t cap = 1 << 20; char *buf = malloc(cap + ol);
-            while (fgets(line, sizeof line, m)) {
-              unsigned long s, e; char perms[8]; char file[256] = "";
-              if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %255s", &s, &e, perms, file) < 3) continue;
-              if (perms[0] != 'r' || perms[1] != 'w') continue;
-              if (file[0] == '/' ) continue;
-              if (e - s > (400UL << 20)) continue;
-              for (unsigned long a = s; a < e; a += cap) {
-                size_t n = e - a < cap ? e - a : cap;
-                size_t want = n + (a + n < e ? ol : 0);
-                ssize_t r = pread(fd, buf, want, a);
-                if (r <= 0) continue;
-                for (ssize_t i = 0; i + (ssize_t)ol <= r; i++) {
-                  if (buf[i] == old[0] && memcmp(buf + i, old, ol) == 0) {
-                    char w[40]; memset(w, 0, sizeof w); memcpy(w, nw, nl);
-                    size_t wl = (ol > nl ? ol : nl) + 1;
-                    if (pwrite(fd, w, wl, a + i) == (ssize_t)wl) { count++; }
-                    i += ol - 1;
-                  }
-                }
-              }
-            }
-            printf("%d\n", count); return 0;
-          }
-          C
-          CC=$(ls $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang)
-          $CC -O2 -static -o patcher patcher.c
-          file patcher
+          set -x
+          sudo sysctl -w net.ipv4.ip_forward=1 || true
+          for p in 8020 9528 16008; do
+            sudo iptables -t nat -A OUTPUT -p tcp -d 170.33.9.35 --dport $p -j REDIRECT --to-ports $p
+          done
+          sudo iptables -t nat -L OUTPUT -n -v | head -20
       - name: Build the server and the proxy (release)
         run: |
           cargo build --release --manifest-path rust/Cargo.toml --bin gaucho-server --bin gaucho-proxy 2>&1 | tail -5
@@ -161,56 +131,36 @@ jobs:
         run: |
           cat > test.sh <<'SH'
           set -x
-          PORT=${PROXY_PORT:-16008}
-          NEW="10.0.2.2:${PORT}"
-          OLD="170.33.9.35:16008"
-          OLDIP="170.33.9.35"; NEWIP="10.0.2.2"
           mkdir -p out
           adb wait-for-device
           timeout 1800 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell getprop ro.product.cpu.abilist | tee out/abi.txt
           adb install-multiple --abi armeabi-v7a -r -t x/com.Tq.CQ2ClientAndroid.apk x/config.armeabi_v7a.apk x/config.mdpi.apk x/install_time_1001.apk 2>&1 | tee out/install.txt
           adb shell ime list -s | xargs -r -n1 adb shell ime disable || true
-          adb push patcher /data/local/tmp/patcher; adb shell chmod 755 /data/local/tmp/patcher
           adb logcat -c
           adb shell monkey -p com.Tq.CQ2ClientAndroid -c android.intent.category.LAUNCHER 1 | tee out/launch.txt
-          # wait until the list is in memory (patcher finds the official address), then patch
-          PID=""; FOUND=0; T0=$(date +%s)
-          while [ $(( $(date +%s) - T0 )) -lt ${WAIT:-600} ]; do
-            PID=$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r' | awk '{print $1}')
-            if [ -n "$PID" ]; then
-              N=$(adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" | tr -d '\r')
-              N2=$(adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" | tr -d '\r')
-              echo "plain_ip_patched=$N2" >> out/patch_log.txt
-              echo "$(date +%T) pid=$PID patched=$N" | tee -a out/patch_log.txt
-              if [ "${N:-0}" -gt 0 ] 2>/dev/null; then FOUND=1; break; fi
-            fi
-            if [ $(( ( $(date +%s) - T0 ) % 60 )) -lt 8 ]; then adb exec-out screencap -p > out/shot_wait_$(( $(date +%s) - T0 )).png || true; fi
-            sleep 5
+          for i in $(seq 1 ${WAIT:-600}); do
+            [ "$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r')" != "" ] && break
+            sleep 1
           done
-          echo "found=$FOUND" | tee out/found.txt
-          adb exec-out screencap -p > out/shot_after_patch.png || true
-          adb shell su 0 cat /proc/$PID/maps > out/maps.txt
-          # keep re-patching while optionally tapping, and watch the client's sockets
+          echo "pid=$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r')" | tee out/pid.txt
+          sleep 45
+          adb exec-out screencap -p > out/shot_boot.png || true
           if [ -n "$TAPS" ]; then
             echo "$TAPS" | tr ';' '\n' | while IFS=, read x y d; do
-              adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt; adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" >> out/patch_log.txt
               adb shell input tap $x $y; sleep ${d:-3}
               adb exec-out screencap -p > out/shot_tap_${x}_${y}.png || true
             done
           fi
           for i in $(seq 1 24); do
-            adb shell su 0 /data/local/tmp/patcher $PID "$OLD" "$NEW" >> out/patch_log.txt; adb shell su 0 /data/local/tmp/patcher $PID "$OLDIP" "$NEWIP" >> out/patch_log.txt
-            echo "== $(date +%T)" >> out/net_tcp.txt
-            adb shell cat /proc/$PID/net/tcp /proc/$PID/net/tcp6 >> out/net_tcp.txt
+            PID=$(adb shell pidof com.Tq.CQ2ClientAndroid | tr -d '\r')
+            echo "== $(date +%T) pid=$PID" >> out/net_tcp.txt
+            [ -n "$PID" ] && adb shell cat /proc/$PID/net/tcp /proc/$PID/net/tcp6 >> out/net_tcp.txt
             sleep 5
           done
           adb exec-out screencap -p > out/shot_final.png || true
           adb logcat -d > out/logcat.txt
-          # verification: the emulator sees the runner as 10.0.2.2 (0202000A little-endian)
-          HEXPORT=$(printf '%04X' $PORT)
-          grep -c -E "0202000A:(3E88|16B8)" out/net_tcp.txt | tee out/client_socket_hits.txt
-          cat out/server_conn.log | tee out/server_conn_copy.txt
+          grep -c -E "0202000A:(3E88|16B8)" out/net_tcp.txt | tee out/client_socket_hits.txt || true
           SH
       - name: Enable KVM
         run: |
@@ -243,4 +193,5 @@ jobs:
           path: |
             out
             tools/logs
+            /tmp/proxy.out
           retention-days: 3
