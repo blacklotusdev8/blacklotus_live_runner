@@ -1,0 +1,115 @@
+name: build-windows
+run-name: build-windows ${{ inputs.ref }}
+# A Windows x86_64 build of the server for the owner's own PC: the 1.1.2.6 client lives on Windows, and the LDPlayer
+# route (docs/route2-ldplayer.md) needs the server running on that same machine. Cross-compiled on the same free runner
+# the lanes use, with mingw-w64 and the x86_64-pc-windows-gnu target.
+#
+# Where the zip goes: a release asset on the PRIVATE repo, never an artifact or a release here. This repo is public, and
+# artifacts, caches and release assets on a public repo are readable by anyone with a GitHub account. The private
+# release is reachable only with PRIVATE_REPO_TOKEN, exactly like ci-bins.
+#
+# No server source lands in this repo or in its logs: the tree is checked out with the token, the build writes to a
+# file, and only the tail and the error headers are printed.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full sha of the private server repo"
+        type: string
+        default: main
+permissions:
+  contents: read
+concurrency:
+  group: build-windows-${{ inputs.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  # static CRT, so the exe needs no mingw runtime DLL beside it on a machine that has none
+  RUSTFLAGS: "-C target-feature=+crt-static"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Ref check - a short sha is a branch name to git
+        run: |
+          REF="${{ inputs.ref }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha (git rev-parse $REF) or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 zip
+          rustup target add x86_64-pc-windows-gnu
+          rustc --version
+          x86_64-w64-mingw32-gcc --version | head -1
+      - name: Build
+        working-directory: rust
+        run: |
+          set -o pipefail
+          cargo build --release --target x86_64-pc-windows-gnu --bin gaucho-server 2>&1 | tee /tmp/win-build.log | tail -30
+      - name: Error headers
+        if: failure()
+        run: |
+          grep -E '^(error|error\[)' -A6 /tmp/win-build.log | head -100 || true
+      - name: Check the exe stands alone
+        run: |
+          EXE=rust/target/x86_64-pc-windows-gnu/release/gaucho-server.exe
+          ls -l "$EXE"
+          file "$EXE" || true
+          x86_64-w64-mingw32-objdump -p "$EXE" | awk '/DLL Name/{print $3}' | sort -u
+          if x86_64-w64-mingw32-objdump -p "$EXE" | grep -E 'libgcc|libwinpthread|libstdc'; then
+            echo "::error title=not standalone::the exe imports a mingw runtime DLL, so it will not run on a machine without mingw"
+            exit 1
+          fi
+      - name: Package
+        run: |
+          SHA=$(git rev-parse HEAD)
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          OUT="gaucho-server-windows-x86_64-$SHA.zip"
+          rm -rf /tmp/pkg
+          mkdir -p /tmp/pkg/gaucho-server-windows
+          cp rust/target/x86_64-pc-windows-gnu/release/gaucho-server.exe /tmp/pkg/gaucho-server-windows/
+          cp -r rust/data /tmp/pkg/gaucho-server-windows/data
+          cp docs/windows-server.md /tmp/pkg/gaucho-server-windows/README.md
+          cp docs/windows-server-env.txt /tmp/pkg/gaucho-server-windows/.env
+          ( cd /tmp/pkg && zip -qr "/tmp/$OUT" gaucho-server-windows )
+          echo "ZIP=/tmp/$OUT" >> "$GITHUB_ENV"
+          ls -l "/tmp/$OUT"
+          unzip -l "/tmp/$OUT" | sed -n '1,6p'
+          unzip -l "/tmp/$OUT" | tail -2
+      - name: Publish to the private repo's windows-server release
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG=windows-server
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          REL=$(curl -s -H "Authorization: token $TOKEN" "$API/releases/tags/$TAG")
+          ID=$(printf '%s' "$REL" | jq -r '.id // empty')
+          if [ -z "$ID" ]; then
+            echo "creating release $TAG"
+            REL=$(curl -s -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"windows-server\",\"body\":\"Windows x86_64 builds of gaucho-server for the owner's PC. Each asset is named with the private-repo sha it was built from. README inside the zip.\",\"draft\":false,\"prerelease\":false}" \
+              "$API/releases")
+            ID=$(printf '%s' "$REL" | jq -r '.id // empty')
+            [ -n "$ID" ] || { echo "::error title=release::could not create the $TAG release: $REL"; exit 1; }
+          fi
+          NAME=$(basename "$ZIP")
+          UP=$(curl -s -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/zip" \
+            --data-binary "@$ZIP" "https://uploads.github.com/repos/blacklotusdev8/blacklotus_conquer/releases/$ID/assets?name=$NAME")
+          URL=$(printf '%s' "$UP" | jq -r '.browser_download_url // empty')
+          [ -n "$URL" ] || { echo "::error title=upload::asset upload failed: $UP"; exit 1; }
+          echo "asset: $URL"
+          echo "### $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "built from $SHA" >> "$GITHUB_STEP_SUMMARY"
