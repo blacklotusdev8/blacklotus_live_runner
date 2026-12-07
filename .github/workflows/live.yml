@@ -289,6 +289,23 @@ jobs:
             curl -sL -o "$f" "https://github.com/blacklotusdev8/blacklotus_live_runner/releases/download/cq2-1126-local/$f"
             echo "$f $(stat -c%s "$f")"
           done
+          # Pinned 2026-12-07: the four split digests the release itself reports. This path can only run on
+          # hardware we do not have yet, which is exactly why an unpinned 378 MB install is the last place to
+          # start trusting: a bundle that changed under us fails here instead of quietly changing what a
+          # 1126 lane tests against the day a runner can install it.
+          for spec in \
+            "com.Tq.CQ2ClientAndroid.apk ad2bc971f9cdc6ab0cd93ec07e083cefe8c99d5ab9a99a56c4d292a37982e0ed" \
+            "config.armeabi_v7a.apk 1a4b0bd3da00aece1f70e87a7dac3b62e90cd16f03860d0f3679accd057e67dd" \
+            "config.mdpi.apk beaaeaafca5a88ec5bd016627325c887997feb53755cb518d9614b01590ffa21" \
+            "install_time_1001.apk 2c42144b38d20124cae0b0f6d0d3be2b23e42e9c3f3e62c760b1471d0b8af1de"; do
+            set -- $spec
+            got=$(sha256sum "$1" | cut -d' ' -f1)
+            if [ "$got" != "$2" ]; then
+              echo "::error title=1126 bundle changed::$1 is sha256 $got, pinned $2 - the 1.1.2.6 client changed under us, decide before installing it"
+              exit 1
+            fi
+          done
+          echo "1126 splits: all four sha256 verified against the pin"
           ini=$(unzip -p com.Tq.CQ2ClientAndroid.apk assets/ConquerRes/ini/accountserver.ini 2>/dev/null)
           case "$ini" in
             *ServerIP=127.0.0.1*) echo "base is the patched 1.1.2.6 client (accountserver.ini -> 127.0.0.1)" ;;
