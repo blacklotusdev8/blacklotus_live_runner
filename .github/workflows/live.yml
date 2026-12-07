@@ -296,19 +296,34 @@ jobs:
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none
           script: bash scripts/ci_run_game.sh
-      - name: Upload the packet trace
+      - name: Publish the packet trace to the private repo
+        # Not an artifact here. This repo is public, and artifacts on a public repo are downloadable by any GitHub
+        # account: the trace is real client-server traffic (opcodes, hex bodies) plus the server's own log, which is
+        # exactly the private material the bins already keep off this repo. Same route as the bins: an asset on a
+        # release of the private repo, readable only with PRIVATE_REPO_TOKEN.
         if: ${{ always() && inputs.proxy == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: proxy-trace-${{ github.run_id }}
-          # the sniffer runs with working-directory: rust and logs to ../tools/logs, i.e. <repo>/tools/logs, NOT
-          # rust/tools/logs - an artifact path of rust/tools/logs matches nothing and the trace is lost with the box
-          path: |
-            tools/logs
-            /tmp/proxy.out
-            server.log
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set +e
+          TAG=traces
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          OUT=/tmp/trace-$RUN_ID.tgz
+          tar czf "$OUT" tools/logs /tmp/proxy.out server.log 2>/dev/null || tar czf "$OUT" tools/logs /tmp/proxy.out 2>/dev/null
+          ls -la "$OUT"
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/$TAG" | jq -r '.id // empty')
+          if [ -z "$RID" ]; then
+            RID=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"packet traces\",\"body\":\"Packet traces from the proxy lane. Not code: client-server traffic of the private test server, kept out of the public runner repo on purpose.\"}" \
+              "$API/releases" | jq -r '.id // empty')
+          fi
+          echo "release $TAG id: ${RID:-none}"
+          [ -n "$RID" ] || exit 1
+          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
+            --data-binary "@$OUT" \
+            "https://uploads.github.com/repos/blacklotusdev8/blacklotus_conquer/releases/$RID/assets?name=proxy-trace-$RUN_ID.tgz" \
+            | jq -r '"asset: \(.name // .message) id=\(.id // "-") size=\(.size // "-")"'
       - name: Upload the pass screenshots
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z).
