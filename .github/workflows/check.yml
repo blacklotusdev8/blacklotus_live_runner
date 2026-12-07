@@ -1,4 +1,6 @@
 name: check
+# the ref in the run name makes a check attributable from outside; two gates on two refs look identical otherwise
+run-name: check ${{ inputs.ref }}
 # cargo check plus unit tests for a ref of the private server repo. The public log shows only error and test-result lines
 # (no source excerpts); the full output stays in the runner's temp dir.
 on:

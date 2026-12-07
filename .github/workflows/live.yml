@@ -1,4 +1,8 @@
 name: live
+# Every run object carries its lane and its ref. GitHub does not expose workflow_dispatch inputs on the run
+# object, so without this a dispatched run cannot be attributed from the outside and an orphan hunt becomes
+# asking each lane whether a run was theirs (2026-12-07: run 47798879779 could not be named).
+run-name: live lane ${{ inputs.lane }} ${{ inputs.ref }}
 # Long-lived emulator session controlled through the branch "live" (see docs/LIVE.md).
 # This public repo holds only this workflow. The server code is cloned at run time from the private repo
 # (secret PRIVATE_REPO_TOKEN). The token is given only to the checkout step and the relay script, never to the emulator action.
@@ -124,12 +128,15 @@ jobs:
           mkdir -p rust/target/release
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
 
-          # one attempt: find the asset for this sha, download it, extract the bins this job needs
+          # one attempt: find the asset for this sha, download it, extract the bins this job needs.
+          # The release-assets endpoint returns a bare ARRAY, not {"assets": [...]}. Reading it as an object made
+          # every cycle match nothing, so a lane waited the full 1800 s even with its asset already published
+          # (found 2026-12-07 from the Archer lane's log: jq: error: Cannot index array with string "assets").
           fetch_prebuilt() {
             local id=""
             [ -n "$RID" ] || return 1
             id=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | .id' | head -1)
+              | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' 2>/dev/null | head -1)
             [ -n "$id" ] || return 1
             curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
               -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || return 1
@@ -140,16 +147,22 @@ jobs:
             return 0
           }
 
+          # The build workflow names its runs "build <ref>", so the build run for THIS sha is identifiable.
+          # head_sha on a run object is this repo's commit, never the private sha, so it cannot be used here.
+          build_state() {
+            curl -s "$LANE_API/actions/runs?per_page=40" \
+              | jq -r --arg s "$SHA" --arg t "$DISPATCHED_AT" \
+                  '[.workflow_runs[]? | select(.name=="build" and .created_at >= $t and ((.display_title // "") | contains($s)))] | sort_by(.created_at) | last | "\(.id // "-") \(.status // "-") \(.conclusion // "-")"' 2>/dev/null
+          }
+
           if fetch_prebuilt; then
             T1=$(date +%s)
-            echo "prebuilt server for $SHA: downloaded and extracted in $((T1-T0)) s (no build)"
+            echo "case: asset present - bins-$SHA.tgz was already published; restored in $((T1-T0)) s, no build"
             echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
             exit 0
           fi
 
-          echo "no prebuilt server for $SHA - asking the build workflow, then waiting for its asset"
-          # the run object's head_sha is THIS repo's commit, not the private sha the build checks out, so the only
-          # handle on "the build I just asked for" is that it was created after this moment
+          echo "case: no asset for $SHA yet - asking the build workflow, then waiting for its asset"
           DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
@@ -159,21 +172,20 @@ jobs:
           while [ "$waited" -lt "$BUILD_WAIT_SECONDS" ]; do
             sleep 30; waited=$((waited+30))
             if fetch_prebuilt; then
-              echo "prebuilt server for $SHA: arrived from the build workflow after ${waited} s (no local build)"
+              echo "case: waiting on build $SHA - its asset arrived after ${waited} s; restored, no local build"
               echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
               exit 0
             fi
             # a build for this sha that already ended without an asset means waiting longer cannot help
-            state=$(curl -s "$LANE_API/actions/runs?per_page=30" \
-              | jq -r --arg t "$DISPATCHED_AT" '[.workflow_runs[]? | select(.name=="build" and .created_at >= $t)] | sort_by(.created_at) | last | "\(.status // "-") \(.conclusion // "-")"' 2>/dev/null)
-            echo "  waited ${waited}s, build run for $SHA: ${state:-unknown}"
-            case "$state" in
-              completed*failure*|completed*cancelled*|completed*timed_out*|completed*startup_failure*)
-                echo "the build workflow for $SHA ended without an asset - building in this job"
+            read -r brid bstatus bconcl <<< "$(build_state)"
+            echo "  case: waiting on build $SHA - ${waited}s of ${BUILD_WAIT_SECONDS}s; build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--}"
+            case "${bstatus:-unknown}/${bconcl:--}" in
+              completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
+                echo "case: build for $SHA ended $bconcl with no asset - falling through to a local build"
                 break;;
             esac
           done
-          echo "no asset for $SHA after the wait - the build below runs here"
+          echo "case: no asset for $SHA after ${waited}s - the local build below runs here"
       - name: Build the server
         working-directory: rust
         run: |

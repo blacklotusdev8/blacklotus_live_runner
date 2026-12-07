@@ -1,4 +1,6 @@
 name: build
+# the ref in the run name is what lets a lane match a build run to the sha it compiles
+run-name: build ${{ inputs.ref }}
 # One release build per sha, published where the lanes can fetch it: the private repo's own release tag
 # `ci-bins`, one asset per sha (bins-<sha>.tgz: gaucho-server and every e2e bin).
 #
