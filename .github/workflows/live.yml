@@ -21,6 +21,10 @@ on:
         description: "Optional direct URL of a client APK to test instead of the MediaFire one (also leaves the publisher update servers reachable)"
         type: string
         default: ""
+      client:
+        description: "Which client to install: empty = the MediaFire Gaucho.apk every lane has used; 1126 = the patched 1.1.2.6 split bundle from the public cq2-1126-local release (four splits, ini already 127.0.0.1:8020 and autoupdate 127.0.0.1:9547)."
+        type: string
+        default: ""
       gpu:
         description: "Emulator GPU mode (guest = software, the default; swiftshader_indirect to test the Standard-mode FPS fallback)"
         type: string
@@ -186,6 +190,7 @@ jobs:
           fi
           cargo build --release
       - name: Fetch the APK (public MediaFire link)
+        if: ${{ inputs.client != '1126' }}
         env:
           APK_PAGE: ${{ secrets.APK_PAGE_URL }}
           APK_URL: ${{ inputs.apk_url }}
@@ -197,6 +202,28 @@ jobs:
           curl -sL "$url" -o Gaucho.zip
           unzip -o Gaucho.zip
           [ -f Gaucho.apk ] || cp "$(find . -name '*.apk' | head -1)" Gaucho.apk
+      - name: Fetch the 1.1.2.6 client splits (public cq2-1126-local release)
+        # The build the owner actually plays. Four splits, already patched to 127.0.0.1 and re-signed with the release
+        # keystore, so nothing is patched here: ci_run_game.sh uninstalls the publisher copy and installs these with
+        # install-multiple. The base is checked, because an unpatched base would silently point at the publisher's
+        # servers and the run would look like a login failure.
+        if: ${{ inputs.client == '1126' }}
+        run: |
+          mkdir -p apk/1126 && cd apk/1126
+          for f in com.Tq.CQ2ClientAndroid.apk config.armeabi_v7a.apk config.mdpi.apk install_time_1001.apk; do
+            curl -sL -o "$f" "https://github.com/blacklotusdev8/blacklotus_live_runner/releases/download/cq2-1126-local/$f"
+            echo "$f $(stat -c%s "$f")"
+          done
+          ini=$(unzip -p com.Tq.CQ2ClientAndroid.apk assets/ConquerRes/ini/accountserver.ini 2>/dev/null)
+          case "$ini" in
+            *ServerIP=127.0.0.1*) echo "base is the patched 1.1.2.6 client (accountserver.ini -> 127.0.0.1)" ;;
+            *) echo "STOP: this base is not patched - its accountserver.ini does not point at 127.0.0.1"; exit 1 ;;
+          esac
+          up=$(unzip -p com.Tq.CQ2ClientAndroid.apk assets/ConquerRes/autoupdate/ini/autoupdate.ini 2>/dev/null)
+          case "$up" in
+            *127.0.0.1*) echo "autoupdate.ini -> 127.0.0.1:9547 (the server answers there)" ;;
+            *) echo "note: autoupdate.ini does not name 127.0.0.1" ;;
+          esac
       - name: Public tunnel (bore.pub, TCP 8020 account, 5816 game, 9528 login)
         # Lane 1 only: lanes 2 and 3 never open the tunnel (the ports are shared on bore.pub).
         if: ${{ inputs.lane == '1' || inputs.lane == '' }}
@@ -290,6 +317,7 @@ jobs:
           GRID_RANK: ${{ inputs.grid_rank }}
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
+          CLIENT: ${{ inputs.client }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
         with:
