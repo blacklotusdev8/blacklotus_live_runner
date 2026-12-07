@@ -10,6 +10,13 @@ on:
         default: main
 permissions:
   contents: read
+# One check per private ref at a time. Without this, two dispatches for the same ref started 30 s apart both
+# compiled the server from scratch on two runners (measured 2026-12-07: 47801235849 and 47801321754, same
+# branch, no group to serialise them). cancel-in-progress stays false: a queued duplicate waits, because
+# cancelling a check is cancelling a run a lane may be waiting on.
+concurrency:
+  group: check-${{ inputs.ref }}
+  cancel-in-progress: false
 env:
   # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on
   # every job, so no lane has to rediscover it. CARGO_INCREMENTAL=0 is a different symptom.
