@@ -51,7 +51,7 @@ jobs:
           ID=""
           if [ -n "$RID" ]; then
             ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | .id' | head -1)
+              | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
           fi
           if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
                -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null; then

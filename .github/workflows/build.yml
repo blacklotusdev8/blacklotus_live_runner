@@ -62,7 +62,7 @@ jobs:
           FOUND=""
           if [ -n "$RID" ]; then
             FOUND=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --arg n "$NAME" '.assets[]? | select(.name==$n) | "\(.id) \(.size)"' | head -1)
+              | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | "\(.id) \(.size)"' | head -1)
           fi
           if [ -n "$FOUND" ] && [ "$FORCE" != "true" ]; then
             echo "skip=1" >> "$GITHUB_OUTPUT"
@@ -115,7 +115,7 @@ jobs:
           fi
           [ -n "$RID" ] || { echo "could not create or find the ci-bins release"; exit 1; }
           AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-            | jq -r --arg n "$name" '.assets[]? | select(.name==$n) | .id' | head -1)
+            | jq -r --arg n "$name" '.[]? | select(.name==$n) | .id' | head -1)
           [ -n "$AID" ] && curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$AID"
           R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
             --data-binary @/tmp/"$name" "$UP/releases/$RID/assets?name=$name")
@@ -124,7 +124,7 @@ jobs:
           if [ "${{ inputs.prune }}" = "true" ]; then
             KEEP=8
             curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --argjson k $KEEP '.assets | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
+              | jq -r --argjson k $KEEP '. | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
             while read -r id name size; do
               [ -z "$id" ] && continue
               curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$id"
@@ -141,7 +141,7 @@ jobs:
           T0=$(date +%s)
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
           ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-            | jq -r --arg n "$name" '.assets[]? | select(.name==$n) | .id' | head -1)
+            | jq -r --arg n "$name" '.[]? | select(.name==$n) | .id' | head -1)
           curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
             -o /tmp/back.tgz "$API/releases/assets/$ID"
           T1=$(date +%s)
