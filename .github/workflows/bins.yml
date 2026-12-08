@@ -150,6 +150,15 @@ jobs:
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
           FAILED=0; n=0
+          # An `only` that names nothing in the list runs zero bins and then reports a bare FAIL, which reads like the
+          # bin failed when it never started (2026-12-08: only=e2e_nobility, a bin that was simply absent from the list).
+          if [ -n "$ONLY" ]; then
+            for want in $ONLY; do
+              grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt || {
+                echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
+                exit 1; }
+            done
+          fi
           while IFS='|' read -r bin prep envs args; do
             bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
