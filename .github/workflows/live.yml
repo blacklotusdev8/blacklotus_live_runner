@@ -658,7 +658,7 @@ jobs:
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z). They go to the
         # private repo for the same reason as the trace: screenshots of the world and the server log are our side
         # of the session, and an artifact on this public repo is downloadable by any GitHub account.
-        if: ${{ always() && inputs.pass }}
+        if: ${{ always() }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
