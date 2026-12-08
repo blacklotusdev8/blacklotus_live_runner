@@ -71,6 +71,10 @@ on:
         description: "Answer the publisher's update host with a local stand-in (scripts/update_host_proxy.py on 127.0.0.1:80): c3 data paths pass through to the real host, the update check gets an empty no-update manifest, everything else is refused and logged. Log: update-host-requests-<run id>.tgz on the private repo."
         type: boolean
         default: false
+      c3res_assert:
+        description: "Phase C: after the download window, pull the client's twelve pack indexes and fail the run unless they list at least C3RES_MIN_LOOKS c3/monster looks (default 100); only then spawn /mob 1 3 0 and /mob 900 3 0 for the screenshots. Use with update_ini so the resource set is served locally."
+        type: boolean
+        default: false
       server_env:
         # Test switches only, e.g. CQ2_QUEST_UNIT_OFFSET=20 or CQ2_TRACE_KEY=/tmp/session.dump. Never a secret:
         # this block is plaintext in the dispatch payload and in the run log. Secrets go in Actions secrets.
@@ -481,6 +485,7 @@ jobs:
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
           UPDATE_INI: ${{ inputs.update_ini && '1' || '' }}
+          C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
           CLIENT: ${{ inputs.client }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
