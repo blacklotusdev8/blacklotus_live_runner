@@ -268,7 +268,9 @@ jobs:
               [ -f "$t" ] || continue
               case "$t" in */summary.txt) continue;; esac
               echo "----- $(basename "$t") own lines -----"
-              grep -E "PASS|FAIL|SKIP|skip|ARCHER|STATUS|declared" "$t" | head -60
+              # every line the bin itself prints, so a precondition line ("knife ...; Path of Shadow on: true") is in
+              # the log next to the arm it made possible, not only the arms' own PASS/FAIL words
+              grep -E "^\[E2E\]|^\[ARCHER\]|^\[STATUS\]|PASS|FAIL|SKIP|Path of Shadow|knife" "$t" | head -80
             done
           done
           [ $n -gt 0 ] && [ $FAILED = 0 ]
