@@ -14,6 +14,10 @@ on:
         description: "Optional: comma-separated test-name filters, each run on its own after the full suite"
         type: string
         default: ""
+      bins:
+        description: "Optional: comma-separated bin names whose PASS lines the rune wire job prints"
+        type: string
+        default: ""
 permissions:
   contents: read
 # One check per private ref at a time. Without this, two dispatches for the same ref started 30 s apart both
@@ -254,5 +258,17 @@ jobs:
           for t in $OUT/*.txt; do
             case "$t" in */summary.txt) continue;; esac
             if grep -q "FAIL" "$t"; then echo "----- $(basename $t) -----"; grep -E "FAIL" "$t" | head -10; fi
+          done
+          # A named bin's own lines, on request: a green bin otherwise prints only a count, so "arm 7 and arm 8 ran and
+          # passed, on this trace" cannot be read off the summary. Arm lines and the server's own [ARCHER] lines are
+          # numbers and messages, never source.
+          for want in $(printf '%s' "${{ inputs.bins }}" | tr ',' ' '); do
+            [ -z "$want" ] && continue
+            for t in $OUT/*"$want"*.txt; do
+              [ -f "$t" ] || continue
+              case "$t" in */summary.txt) continue;; esac
+              echo "----- $(basename "$t") own lines -----"
+              grep -E "PASS|FAIL|SKIP|skip|ARCHER|STATUS|declared" "$t" | head -60
+            done
           done
           [ $n -gt 0 ] && [ $FAILED = 0 ]
