@@ -65,6 +65,12 @@ on:
         description: "Trace the client's own game connection through rust/src/bin/gaucho-proxy.rs: the game port is reversed to the proxy on the host, everything else is unchanged. Artifact: proxy-trace-<run id>."
         type: string
         default: "false"
+      update_ini:
+        # Separate from `proxy` above and not to be confused with it: `proxy` sniffs the game port, this one answers
+        # the update host on HTTP. Off by default - it changes where the client's update check leads.
+        description: "Answer the publisher's update host with a local stand-in (scripts/update_host_proxy.py on 127.0.0.1:80): c3 data paths pass through to the real host, the update check gets an empty no-update manifest, everything else is refused and logged. Log: update-host-requests-<run id>.tgz on the private repo."
+        type: boolean
+        default: false
       server_env:
         # Test switches only, e.g. CQ2_QUEST_UNIT_OFFSET=20 or CQ2_TRACE_KEY=/tmp/session.dump. Never a secret:
         # this block is plaintext in the dispatch payload and in the run log. Secrets go in Actions secrets.
@@ -116,7 +122,15 @@ jobs:
         # Null-route both names on the box so no fetched APK can raise the prompt; the game itself connects to
         # 170.33.9.35, which is untouched.
         run: |
-          if ! grep -q "yddzf" /etc/hosts; then
+          # update_ini changes where the name leads, not whether co.91.com is blocked: with the stand-in on, the name
+          # has to reach the proxy on loopback, so the real address is resolved first (after the route it would answer
+          # 0.0.0.0) and handed to the proxy, which passes c3 data through to it.
+          if [ "${{ inputs.update_ini }}" = "true" ]; then
+            ip=$(getent ahostsv4 update1.yddzf.99.com | awk 'NR==1{print $1}')
+            echo "update host: ${ip:-unresolved} - the stand-in will pass c3 data through to it"
+            printf '%s' "${ip:-}" | sudo tee /tmp/update-host-ip > /dev/null
+            echo "127.0.0.1 update1.yddzf.99.com co.91.com" | sudo tee -a /etc/hosts
+          elif ! grep -q "yddzf" /etc/hosts; then
             echo "0.0.0.0 update1.yddzf.99.com co.91.com" | sudo tee -a /etc/hosts
           fi
           getent hosts update1.yddzf.99.com || echo "update host resolves to nothing (good)"
@@ -391,6 +405,18 @@ jobs:
           sleep 3
           head -20 /tmp/proxy.out
           ss -ltn | grep -q ":16008 " && echo "proxy listening on 16008"
+      - name: Start the update-host stand-in
+        # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
+        # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
+        if: ${{ inputs.update_ini }}
+        run: |
+          ip=$(cat /tmp/update-host-ip 2>/dev/null || true)
+          sudo -E setsid nohup python3 scripts/update_host_proxy.py --host 127.0.0.1 --port 80 \
+            --log /tmp/update-host-requests.log --upstream-ip "$ip" > /tmp/update-host.out 2>&1 < /dev/null &
+          sleep 2
+          sudo touch /tmp/update-host-requests.log && sudo chmod 666 /tmp/update-host-requests.log
+          head -5 /tmp/update-host.out
+          ss -ltn | grep -q ":80 " && echo "update host stand-in listening on 127.0.0.1:80"
       - name: Start the relay
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
@@ -413,6 +439,7 @@ jobs:
           GRID_RANK: ${{ inputs.grid_rank }}
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
+          UPDATE_INI: ${{ inputs.update_ini && '1' || '' }}
           CLIENT: ${{ inputs.client }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
@@ -435,6 +462,19 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           RUN_ID: ${{ github.run_id }}
         run: bash scripts/publish_private.sh traces proxy-trace-$RUN_ID.tgz tools/logs /tmp/proxy.out server.log
+      - name: Publish the update-host request log to the private repo
+        # Which c3 paths the client asked for, in order, is our side of the session, so it goes to the private repo
+        # rather than an artifact on this public one. The publish script is fetched because the working tree here is
+        # the server repo, which does not carry it.
+        if: ${{ always() && inputs.update_ini }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          sudo chmod 644 /tmp/update-host-requests.log 2>/dev/null || true
+          curl -sL -o /tmp/publish_private.sh https://raw.githubusercontent.com/blacklotusdev8/blacklotus_live_runner/main/scripts/publish_private.sh
+          bash /tmp/publish_private.sh update-host update-host-requests-$RUN_ID.tgz /tmp/update-host-requests.log server.log
       - name: Publish the pass screenshots to the private repo
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z). They go to the
