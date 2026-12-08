@@ -539,11 +539,24 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set -u
+          # Both failure paths are fatal now. A warning here read as a conclusion in the run list while the client
+          # booted with no index, could not turn a downloaded pak into pack entries, and logged "Can't open index
+          # file" and "ResCategroy.xml does not exist" - indistinguishable from a push that went elsewhere
+          # (2026-12-08). A lane pinned to a ref older than scripts/c3res_index_only.sh (it landed in 16e1b74f2,
+          # 12:45Z) now fails here with that reason instead of booting a client that cannot install anything.
           if [ ! -f scripts/c3res_index_only.sh ]; then
-            echo "::warning title=index::this ref predates scripts/c3res_index_only.sh - the client will boot with no pak index"
-            exit 0
+            printf 'path=%s\nindex=missing-in-source\ncategory=missing-in-source\nfiles=%s\n' /tmp/c3res-root/.zfc "no script at this ref" > /tmp/zfc_state.txt
+            echo "::error title=index::this ref predates scripts/c3res_index_only.sh (16e1b74f2) - the client would boot with no pak index and could not install a single pak. Pin a ref that has it."
+            exit 1
           fi
-          bash scripts/c3res_index_only.sh /tmp/c3res-root || echo "::warning title=index::could not place the ZFCategroy index; the client will log Can't open index file"
+          if ! bash scripts/c3res_index_only.sh /tmp/c3res-root; then
+            printf 'path=%s\nindex=missing-in-source\ncategory=missing-in-source\nfiles=%s\n' /tmp/c3res-root/.zfc "$(ls /tmp/c3res-root/.zfc 2>/dev/null | tr '\n' ' ')" > /tmp/zfc_state.txt
+            echo "::error title=index::the ZFCategroy tree could not be placed on the box - the client would boot with no index"
+            exit 1
+          fi
+          ZFCL=$(ls /tmp/c3res-root/.zfc | tr '\n' ' ')
+          printf 'path=%s\nindex=present\ncategory=%s\nfiles=%s\n' /tmp/c3res-root/.zfc "$(printf '%s' "$ZFCL" | grep -qw ResCategroy.xml && echo present || echo missing)" "$(printf '%s\n' $ZFCL | grep -c .)" > /tmp/zfc_state.txt
+          echo "index: /tmp/c3res-root/.zfc holds $(printf '%s\n' $ZFCL | grep -c .) files: $ZFCL"
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
