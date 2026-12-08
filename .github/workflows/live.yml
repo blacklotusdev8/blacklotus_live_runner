@@ -411,6 +411,31 @@ jobs:
           sleep 3
           head -20 /tmp/proxy.out
           ss -ltn | grep -q ":16008 " && echo "proxy listening on 16008"
+      - name: Build the c3res serve root
+        # The verified 5200 set (2,979 files, 2.96 GB) served from this box, so the client's own installer runs at
+        # local speed instead of at the publisher CDN's - the client still decides where the paks go and how the
+        # packages are built, which is the only layout it is guaranteed to accept. Idempotent: a root that already
+        # verifies costs nothing and says so in one line. Disk is checked first, because a lane must not die over a
+        # resource set that did not fit: it degrades to forwarding, which is what every lane did before this step.
+        if: ${{ inputs.update_ini }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          C3RES_ROOT: /tmp/c3res-root
+        run: |
+          set -u
+          avail=$(df -Pm /tmp | awk 'NR==2{print $4}')
+          echo "c3res: ${avail:-0} MB free on /tmp, need 3400 MB"
+          if [ "${avail:-0}" -lt 3400 ]; then
+            echo "::warning title=c3res::only ${avail:-0} MB free, the stand-in will forward to the real CDN instead of serving the set"
+            exit 0
+          fi
+          start=$(date +%s)
+          if bash scripts/c3res_serve_root.sh "$C3RES_ROOT"; then
+            echo "c3res: serve root ready in $(( $(date +%s) - start ))s, $(du -sm "$C3RES_ROOT" | cut -f1) MB"
+          else
+            echo "::warning title=c3res::the serve root did not build, the stand-in will forward to the real CDN"
+            rm -f "$C3RES_ROOT/.c3res-5200.ok"
+          fi
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
@@ -420,8 +445,11 @@ jobs:
           ip=$(cat /tmp/update-host-ip 2>/dev/null || true)
           echo "update host stand-in: upstream ip ${ip:-unresolved - the forward will resolve the name itself}"
           mkdir -p /tmp/update-host-bodies
+          SERVE=""
+          if [ -f /tmp/c3res-root/.c3res-5200.ok ]; then SERVE="--serve-root /tmp/c3res-root"; fi
+          echo "update host stand-in: ${SERVE:-no serve root, forwarding everything to the CDN}"
           sudo -E setsid nohup python3 scripts/update_host_proxy.py --host 127.0.0.1 --port 80 \
-            --log /tmp/update-host-requests.log --bodies /tmp/update-host-bodies --upstream-ip "$ip" \
+            --log /tmp/update-host-requests.log --bodies /tmp/update-host-bodies --upstream-ip "$ip" $SERVE \
             > /tmp/update-host.out 2>&1 < /dev/null &
           sleep 3
           head -5 /tmp/update-host.out || true
