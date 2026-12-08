@@ -10,6 +10,10 @@ on:
         description: "Branch or tag of the private server repo"
         type: string
         default: main
+      tests:
+        description: "Optional: comma-separated test-name filters, each run on its own after the full suite"
+        type: string
+        default: ""
 permissions:
   contents: read
 # One check per private ref at a time. Without this, two dispatches for the same ref started 30 s apart both
@@ -108,7 +112,13 @@ jobs:
             echo "::error title=cargo test failed (exit $rc)::$errs"
             fail=1
           fi
-          grep -E 'error(\[|:)|warning: unused|^test result|^test .* FAILED|^failures:|panicked at' /tmp/test.plain | head -80
+          # Test results first and uncapped: on a green run the warnings fill any shared cap and hide every
+          # `test result:` line (2026-12-08, run 47960612881 carried none at all). One line per target, print all.
+          echo "----- test results -----"
+          grep -E '^test result:' /tmp/test.plain
+          echo "targets that ran: $(grep -cE '^running [0-9]+ tests?' /tmp/test.plain)"
+          echo "----- end test results -----"
+          grep -E 'error(\[|:)|warning: unused|^test .* FAILED|^failures:|panicked at' /tmp/test.plain | head -40
           # A failing test must print its reason: dump the whole failure section, assertion bodies included.
           if [ $rc -ne 0 ]; then
             echo "----- failure section (assertion bodies) -----"
@@ -117,6 +127,24 @@ jobs:
           fi
           grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
           if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
+          exit $fail
+      - name: Named tests, one line each (optional)
+        # A green suite names no test: cargo's harness prints a name only when a test fails, so "this new test ran and
+        # passed" cannot be read off the run above. Pass test names in the dispatch input and each prints its own
+        # `test <name> ... ok` line. Same profile, so this re-runs the lib target with a filter and rebuilds nothing.
+        if: inputs.tests != ''
+        working-directory: rust
+        run: |
+          set +e
+          fail=0
+          for t in $(printf '%s' "${{ inputs.tests }}" | tr ',' ' '); do
+            echo "----- cargo test --release --lib -- $t -----"
+            cargo test --release --lib -- "$t" > /tmp/named.log 2>&1
+            rc=$?
+            sed -e 's/\x1b\[[0-9;]*m//g' /tmp/named.log | grep -E '^running [0-9]+ tests?|^test |^test result:|^error' | head -20
+            echo "exit code: $rc"
+            [ $rc -eq 0 ] || fail=1
+          done
           exit $fail
       - name: Map list import check - world.json and docs/map-list-spawns.md against the reference's Monsters<map>.txt
         # No build, no server: the tool reads c# code/Data/MonsterSpawns/Monsters<map>.txt, the walk grids and
