@@ -275,7 +275,11 @@ jobs:
           build_state() {
             curl -s "$LANE_API/actions/runs?per_page=40" \
               | jq -r --arg s "$SHA" --arg t "$DISPATCHED_AT" \
-                  '[.workflow_runs[]? | select(.name=="build" and .created_at >= $t and ((.display_title // "") | contains($s)))] | sort_by(.created_at) | last | "\(.id // "-") \(.status // "-") \(.conclusion // "-")"' 2>/dev/null
+                  # .name carries the run-name for any workflow that sets run-name: - build.yml sets "build <ref>" - so
+                  # matching .name=="build" never finds a build and this step waited out its clock next to a build that
+                  # was running the whole time (run 48057781812, 2026-12-08: 180 s of "build run - is -/-" while
+                  # 48057939962 was in progress for the same sha). Match the run name that actually exists.
+                  '[.workflow_runs[]? | select((((.display_title // "") + "|" + (.name // "")) | contains("build " + $s)) and .created_at >= $t)] | sort_by(.created_at) | last | "\(.id // "-") \(.status // "-") \(.conclusion // "-")"' 2>/dev/null
           }
 
           if fetch_prebuilt; then
