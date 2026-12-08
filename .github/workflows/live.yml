@@ -555,8 +555,18 @@ jobs:
             exit 1
           fi
           ZFCL=$(ls /tmp/c3res-root/.zfc | tr '\n' ' ')
-          printf 'path=%s\nindex=present\ncategory=%s\nfiles=%s\n' /tmp/c3res-root/.zfc "$(printf '%s' "$ZFCL" | grep -qw ResCategroy.xml && echo present || echo missing)" "$(printf '%s\n' $ZFCL | grep -c .)" > /tmp/zfc_state.txt
-          echo "index: /tmp/c3res-root/.zfc holds $(printf '%s\n' $ZFCL | grep -c .) files: $ZFCL"
+          NF=$(printf '%s\n' $ZFCL | grep -c .)
+          PAK=$(printf '%s' "$ZFCL" | grep -qw pak_index.dat && echo present || echo missing)
+          CAT=$(printf '%s' "$ZFCL" | grep -qw ResCategroy.xml && echo present || echo missing)
+          printf 'path=%s\nindex=%s\ncategory=%s\nfiles=%s\n' /tmp/c3res-root/.zfc "$PAK" "$CAT" "$NF" > /tmp/zfc_state.txt
+          # The numbered proof line, and a run that fails without the two files it counts. A tree without
+          # ResCategroy.xml prints a line and is not the 7-file set the client installs from, so it stops here instead
+          # of booting a client that logs "ResCategroy.xml does not exist" twenty minutes later (2026-12-08).
+          echo "[INDEX] /tmp/c3res-root/.zfc: $NF file(s), pak_index.dat $PAK, ResCategroy.xml $CAT: $ZFCL"
+          if [ "$PAK" != present ] || [ "$CAT" != present ]; then
+            echo "::error title=index::the ZFCategroy tree on the box is missing pak_index.dat and/or ResCategroy.xml ($NF file(s): $ZFCL) - the client cannot install a pak from it"
+            exit 1
+          fi
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.

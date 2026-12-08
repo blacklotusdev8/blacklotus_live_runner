@@ -185,7 +185,14 @@ jobs:
             # those two, eighteen red cells at b4135d5f read like shape findings when two were not measurements at all
             # and the rest were one cast's damage repeated against every cell (2026-12-08). A VOID bin is not a pass -
             # the field was not clear, so nothing in it can be read.
-            python3 scripts/bins_annotate.py "$OUT/$bin.txt"; av=$?
+            # One numbered line, and the run stops without it. An annotator that cannot be found is indistinguishable
+            # from one with nothing to do: the wrong-repo copy printed "can't open file" for a dozen runs while every
+            # bin still scored (2026-12-08). See docs/LIVE.md, "A mechanism that cannot say it ran is a hope".
+            ann=$(python3 scripts/bins_annotate.py "$OUT/$bin.txt" 2>&1); av=$?
+            echo "annotate $bin exit $av -> ${ann:-<no output>}"
+            printf '%s\n' "$ann" | grep -qE '^\[ANNOTATE\] .*: [0-9]+ cell\(s\) annotated, [0-9]+ marked void' || {
+              echo "::error title=annotator silent::$bin was scored without the annotator reporting what it annotated (exit $av). Nothing below can be read as annotated until scripts/bins_annotate.py prints its [ANNOTATE] line."
+              exit 1; }
             p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
