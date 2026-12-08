@@ -1,0 +1,107 @@
+name: check-only
+# the ref in the run name makes a fast check attributable from outside, the same way build and check are
+run-name: check-only ${{ inputs.ref }}
+# A compile gate a lane can afford to run before it pays for a build: cargo check over every target, no release
+# build, no linking of the bins, no emulator, no asset publishing, nothing written to the private repo.
+#
+# Why it exists: a lane's sandbox has no rust toolchain, so the first thing that compiles a branch's edit is
+# build.yml - a release build of every bin, twenty minutes, plus whatever the lane waits for while it runs. A typo
+# in one function should cost five minutes, not twenty plus a lane session. Measured 2026-12-08: 7c673c4b and
+# 719cae33 each spent a full build to report one type error in gm.rs.
+#
+# It compiles the tree build.yml compiles, the same way: the private repo checked out at inputs.ref with
+# PRIVATE_REPO_TOKEN. Public-log policy holds - error headers and locations only, never a source line, and test
+# failures are named, not quoted.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full 40-character sha of the private server repo"
+        type: string
+        default: main
+      lib_tests:
+        description: "Also run the lib unit tests after the check (no e2e, no server boot)"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+# One check per ref at a time: a second dispatch for the same sha waits instead of compiling the same tree twice.
+# cancel-in-progress stays false, because a queued duplicate may be the run a lane is about to read.
+concurrency:
+  group: check-only-${{ inputs.ref }}
+  cancel-in-progress: false
+env:
+  # the same two settings build.yml sets: debuginfo off is the fix for a signal-9 link on a small box
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # 25 min: a cold check of this tree is minutes, and a limit this far above it turns a real hang into a
+    # timeout rather than a person's cancel. Nothing here builds a release binary, so it should never approach it.
+    timeout-minutes: 25
+    steps:
+      - name: Ref check - a short sha is a branch name to git
+        # actions/checkout only treats a raw sha as a sha at 40 characters; anything shorter becomes
+        # refs/heads/<ref>, the fetch fails and the run dies in checkout with nothing compiled.
+        run: |
+          REF="${{ inputs.ref }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha (git rev-parse $REF) or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo check --all-targets
+        id: check
+        working-directory: rust
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          echo "checking $SHA"
+          T0=$(date +%s)
+          cargo check --all-targets > /tmp/check.log 2>&1; rc=$?
+          T1=$(date +%s)
+          echo "check seconds: $((T1-T0)) (exit $rc)"
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/check.log > /tmp/check.plain
+          if [ $rc -ne 0 ]; then
+            echo "----- errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/check.plain | sort | uniq -c | sort -rn | head -40
+            echo "----- end errors -----"
+            echo "distinct errors: $(grep -cE '^error' /tmp/check.plain)"
+          else
+            W=$(grep -cE '^warning' /tmp/check.plain)
+            echo "no errors, $W warning lines"
+          fi
+          echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          exit 0
+      - name: Lib unit tests
+        if: ${{ inputs.lib_tests }}
+        working-directory: rust
+        run: |
+          set +e
+          T0=$(date +%s)
+          cargo test --lib > /tmp/libtests.log 2>&1; rc=$?
+          T1=$(date +%s)
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/libtests.log > /tmp/libtests.plain
+          echo "lib test seconds: $((T1-T0)) (exit $rc)"
+          grep -h 'test result' /tmp/libtests.plain | sed 's/finished in.*//'
+          if [ $rc -ne 0 ]; then
+            echo "----- failing tests (names only, no source) -----"
+            awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' /tmp/libtests.plain | sort -u | head -30
+            echo "----- end failing tests -----"
+          fi
+          echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          exit 0
+      - name: Verdict
+        if: always()
+        run: |
+          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run}"
+          [ "${check:-FAIL}" = PASS ] || exit 1
+          [ "${libtests:-PASS}" = PASS ] || exit 1
