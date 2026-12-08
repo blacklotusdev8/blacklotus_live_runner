@@ -410,13 +410,20 @@ jobs:
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
         if: ${{ inputs.update_ini }}
         run: |
+          set -u
           ip=$(cat /tmp/update-host-ip 2>/dev/null || true)
+          echo "update host stand-in: upstream ip ${ip:-unresolved - the forward will resolve the name itself}"
+          mkdir -p /tmp/update-host-bodies
           sudo -E setsid nohup python3 scripts/update_host_proxy.py --host 127.0.0.1 --port 80 \
-            --log /tmp/update-host-requests.log --upstream-ip "$ip" > /tmp/update-host.out 2>&1 < /dev/null &
-          sleep 2
-          sudo touch /tmp/update-host-requests.log && sudo chmod 666 /tmp/update-host-requests.log
-          head -5 /tmp/update-host.out
-          ss -ltn | grep -q ":80 " && echo "update host stand-in listening on 127.0.0.1:80"
+            --log /tmp/update-host-requests.log --bodies /tmp/update-host-bodies --upstream-ip "$ip" \
+            > /tmp/update-host.out 2>&1 < /dev/null &
+          sleep 3
+          head -5 /tmp/update-host.out || true
+          if ! ss -ltn | grep -q ":80 "; then
+            echo "::error title=update stand-in::nothing is listening on 127.0.0.1:80 - the capture would be empty, so this run stops here instead of booting a client that asks nobody"
+            exit 1
+          fi
+          echo "update host stand-in listening on 127.0.0.1:80; log /tmp/update-host-requests.log, bodies /tmp/update-host-bodies"
       - name: Start the relay
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
@@ -477,8 +484,9 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           sudo chmod 644 /tmp/update-host-requests.log 2>/dev/null || true
+          sudo chmod -R a+rX /tmp/update-host-bodies 2>/dev/null || true
           curl -sL -o /tmp/publish_private.sh https://raw.githubusercontent.com/blacklotusdev8/blacklotus_live_runner/main/scripts/publish_private.sh
-          bash /tmp/publish_private.sh update-host update-host-requests-$RUN_ID.tgz /tmp/update-host-requests.log server.log
+          bash /tmp/publish_private.sh update-host update-host-requests-$RUN_ID.tgz /tmp/update-host-requests.log /tmp/update-host-bodies server.log
       - name: Publish the pass screenshots to the private repo
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z). They go to the
