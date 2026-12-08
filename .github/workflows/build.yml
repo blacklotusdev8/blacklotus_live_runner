@@ -37,7 +37,72 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
+  gate:
+    # A red tree gets no asset and no session: cargo check --all-targets (bins included - a break in the bin target
+    # compiles clean in the lib, which is how e13cbc07 and d4d79a3a went green in a lib-only gate on 2026-12-08) and
+    # then the lib tests. About two minutes. When a green check-only run already exists for the same sha this exits
+    # at once, so a lane that pre-gated pays nothing twice.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Ref check - a short sha is a branch name to git
+        run: |
+          REF="${{ inputs.ref }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Is check-only already green for this sha?
+        id: known
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner
+          G=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs?per_page=100" \
+            | jq -r --arg n "check-only $SHA" '[.workflow_runs[] | select(.name==$n) | select(.conclusion=="success")][0].id // empty')
+          if [ -n "$G" ]; then
+            echo "green=1" >> "$GITHUB_OUTPUT"; echo "gate: already green - check-only run $G covers $SHA"
+          else
+            echo "green=0" >> "$GITHUB_OUTPUT"; echo "gate: no green check-only run for $SHA yet, checking here"
+          fi
+      - name: Compile gate
+        if: steps.known.outputs.green != '1'
+        working-directory: rust
+        run: |
+          set +e
+          T0=$(date +%s)
+          cargo check --all-targets > /tmp/gate.log 2>&1; rc=$?
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/gate.log > /tmp/gate.plain
+          echo "gate: check $(( $(date +%s) - T0 ))s (exit $rc)"
+          if [ $rc -ne 0 ]; then
+            echo "::error title=compile gate::cargo check failed at $sha - a red tree gets no asset and no session"
+            echo "----- errors (headers and locations only, no source) -----"
+            grep -E 'error(\[|:)' /tmp/gate.plain | sort | uniq -c | sort -rn | head -30
+            exit 1
+          fi
+          T1=$(date +%s)
+          cargo test --lib > /tmp/gatelib.log 2>&1; rc2=$?
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/gatelib.log > /tmp/gatelib.plain
+          echo "gate: lib tests $(( $(date +%s) - T1 ))s (exit $rc2)"
+          grep -h 'test result' /tmp/gatelib.plain | sed 's/finished in.*//'
+          if [ $rc2 -ne 0 ]; then
+            echo "::error title=compile gate::lib tests failed at $sha - a red tree gets no asset and no session"
+            awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' /tmp/gatelib.plain | sort -u | head -20
+            exit 1
+          fi
+          echo "gate: green at $sha"
+
   build:
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
