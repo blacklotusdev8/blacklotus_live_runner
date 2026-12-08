@@ -17,9 +17,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: bins
+  # Keyed on the request, not one global group: GitHub keeps only one PENDING run per group, and a newer pending run
+  # silently replaces the older one, so a single `bins` group let one lane's dispatch cancel another lane's queued run
+  # (2026-12-08: the even-width row and the Monk fixture both lost their slot with nobody cancelling anything).
+  group: bins-${{ inputs.ref }}-${{ inputs.only }}
   cancel-in-progress: false
 env:
+  # The GM gate refuses every command unless CQ2_GM names the hero, and a bin that does not set it reads a wall of
+  # false failures ("REFUSED: CQ2_GM is not set" in the server log). Set here so no bin can forget it; a bin that needs
+  # the gate to refuse sets CQ2_GM itself in its envs column of scripts/e2e_device_free.txt.
+  CQ2_GM: "*"
   # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on
   # every job, so no lane has to rediscover it. CARGO_INCREMENTAL=0 is a different symptom.
   CARGO_PROFILE_TEST_DEBUG: "0"
