@@ -1,31 +1,25 @@
 name: prebuild
-# One build per settled tip, paid once for the whole project instead of once per lane.
+# Builds the private main tip ahead of a lane, so a lane dispatched on a settled tip finds bins-<sha>.tgz in the
+# private repo's ci-bins release and boots in install time instead of paying a 17-23 minute cold release build.
 #
-# A lane dispatched on a new sha finds no prebuilt asset in the private repo's ci-bins release, so it dispatches
-# build.yml itself and waits about 20 minutes for the asset (live.yml, "Prebuilt server for this sha"). Ten lanes
-# doing that pay the same 20 minutes ten times, and a lane window is the scarce thing here, not runner minutes.
-# This job looks at the private main tip every 5 minutes and builds it when it has been stable for SETTLE_SECONDS
-# and has no asset yet, so a lane dispatched on a settled tip finds bins-<sha>.tgz and boots in install time.
+# NO SCHEDULE, deliberately (removed 2026-12-08). The cron was */5 and fired exactly ONCE in its life - one scheduled
+# run at 06:21:45Z on 2026-12-08, against the 288 a day it asked for - so it was not a cache that refreshes itself and
+# planning around it was planning around nothing. The same is true of every scheduled workflow in this repo: GitHub
+# drops scheduled runs for this account (check-only's */30 fired none of its five due fires that day), which is why
+# the cron was removed from check-only.yml too.
 #
-# Tuned 2026-12-07 after a lane paid a 20-minute build nobody else needed: with a 600 s settle window and a
-# QUEUE_LIMIT of 2, this job stood down exactly when lanes were busy, which is the moment the asset is needed. It now
-# settles at 120 s (main moves every 1-2 minutes, so this is "as soon as the tip stops moving") and tolerates 6
-# queued or running runs. A lane that finds no asset no longer builds its own binary (live.yml fails loudly instead),
-# so the build has to happen here or in an explicit build.yml dispatch.
+# WHAT REFRESHES THE CACHE NOW: the lanes. live.yml's "Prebuilt server for this sha" step, finding no asset for its
+# sha, dispatches build.yml itself and waits up to 1800 s for the asset, then falls back to a local build - so the
+# sha that a lane needs gets built once, by the mechanism that needs it, at the moment it is needed. Measured that
+# day: 82 bins- assets in ci-bins, newest 14:15Z, arriving every 15-30 minutes all day, every one of them from a lane
+# or an explicit build.yml dispatch and none from this cron.
 #
-# Schedule registration: a `schedule:` block is registered on the default branch when the file is pushed. This
-# comment exists to force that registration again on 2026-12-07 23:35 EET, because the repo had 0 `schedule` runs
-# out of 725 despite this cron existing since 13:22Z (docs/LIVE.md, "What a lane does when its sha has no prebuilt
-# asset"). If scheduled runs still do not appear within ~15 minutes, the clock is not available and the tip has to
-# be built by something else.
-#
-# Why a schedule and not a push trigger: the private repo's own Actions are billing-blocked, so nothing runs there
-# to dispatch this, and a public workflow cannot be woken by a private push without code running on the private
-# side. The clock is the only trigger available.
+# So this workflow is now a manual tool, not a background one: dispatch it (or build.yml directly) when you want a tip
+# prebuilt before a lane goes, which is the same rule as check-only - a dispatch at the point where the thing changes,
+# never a timer. The rest of the logic below is unchanged and still correct when dispatched: it stands down if the tip
+# is still moving, if the asset exists, if a build is already in flight, or if the queue is long.
 run-name: prebuild tip
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
