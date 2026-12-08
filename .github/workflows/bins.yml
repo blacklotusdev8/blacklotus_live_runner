@@ -155,7 +155,7 @@ jobs:
           fi
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
-          FAILED=0; n=0
+          FAILED=0; VOIDED=0; n=0
           # An `only` that names nothing in the list runs zero bins and then reports a bare FAIL, which reads like the
           # bin failed when it never started (2026-12-08: only=e2e_nobility, a bin that was simply absent from the list).
           if [ -n "$ONLY" ]; then
@@ -173,13 +173,20 @@ jobs:
             n=$((n+1))
             env $envs PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
             rc=$?
+            # One damage list per probe, and a cell that was never spawned marked VOID instead of scored: without
+            # those two, eighteen red cells at b4135d5f read like shape findings when two were not measurements at all
+            # and the rest were one cast's damage repeated against every cell (2026-12-08). A VOID bin is not a pass -
+            # the field was not clear, so nothing in it can be read.
+            python3 scripts/bins_annotate.py "$OUT/$bin.txt"; av=$?
             p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
+            [ $av = 3 ] && st=VOID
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
             [ $rc = 0 ] || FAILED=$((FAILED+1))
+            [ $av = 3 ] && VOIDED=$((VOIDED+1))
           done < scripts/e2e_device_free.txt
-          echo "bins run $n, failed $FAILED"
-          echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          echo "bins run $n, failed $FAILED, void $VOIDED"
+          echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && [ $VOIDED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
       - name: Push the detail to the private repo (branch ci)
         if: always()
         env:
