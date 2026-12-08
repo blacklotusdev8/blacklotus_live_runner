@@ -461,7 +461,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           RUN_ID: ${{ github.run_id }}
-        run: bash scripts/publish_private.sh traces proxy-trace-$RUN_ID.tgz tools/logs /tmp/proxy.out server.log
+        # The publish script is in the runner repo, but this job's working tree is the server checkout, which does
+        # not carry it: the call used to fail here with "No such file or directory" and no artifact appeared.
+        run: |
+          curl -sL -o /tmp/publish_private.sh https://raw.githubusercontent.com/blacklotusdev8/blacklotus_live_runner/main/scripts/publish_private.sh
+          bash /tmp/publish_private.sh traces proxy-trace-$RUN_ID.tgz tools/logs /tmp/proxy.out server.log
       - name: Publish the update-host request log to the private repo
         # Which c3 paths the client asked for, in order, is our side of the session, so it goes to the private repo
         # rather than an artifact on this public one. The publish script is fetched because the working tree here is
@@ -486,7 +490,12 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           RUN_ID: ${{ github.run_id }}
           LANE: ${{ inputs.lane }}
-        run: bash scripts/publish_private.sh pass-shots pass-shots-lane${LANE:-1}-$RUN_ID.tgz ci-out server.log rust/server.log
+        run: |
+          curl -sL -o /tmp/publish_private.sh https://raw.githubusercontent.com/blacklotusdev8/blacklotus_live_runner/main/scripts/publish_private.sh
+          if ! bash /tmp/publish_private.sh pass-shots pass-shots-lane${LANE:-1}-$RUN_ID.tgz ci-out server.log rust/server.log; then
+            echo "::error title=pass screenshots not published::the publish failed, so these shots die with the runner - see this step's log"
+            exit 1
+          fi
       - name: Fail the job when the boot gate failed
         # The emulator step keeps continue-on-error because a normal window end is not a failure, but this step must
         # not turn that into a green run. It fails on three things now, not one: a boot-gate failure file; an
