@@ -29,6 +29,10 @@ on:
         description: "Also run the lib unit tests after the check (no e2e, no server boot)"
         type: boolean
         default: true
+      note:
+        description: "Optional: what this dispatch gates, e.g. the docs-only commits it rides for - printed in the log"
+        type: string
+        default: ""
 permissions:
   contents: read
 # One check per ref at a time: a second dispatch for the same sha waits instead of compiling the same tree twice.
@@ -57,6 +61,11 @@ jobs:
             exit 1
           fi
           echo "ref: $REF"
+          # A docs-only commit does not get its own dispatch; it is gated by the next dispatch that follows it, and
+          # the chain has to be readable from the log rather than remembered (docs/LIVE.md). A dispatch that rides for
+          # docs commits names them here.
+          NOTE="${{ inputs.note }}"
+          if [ -n "$NOTE" ]; then echo "note: $NOTE"; else echo "note: none - this dispatch gates only the sha below"; fi
       - uses: actions/checkout@v4
         with:
           repository: blacklotusdev8/blacklotus_conquer
