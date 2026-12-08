@@ -529,6 +529,21 @@ jobs:
             fi
             echo "::warning title=c3res::the serve root did not build, the stand-in will forward to the real CDN"
           fi
+      - name: Ensure the ZFCategroy index is on the box (every lane, not only the stand-in ones)
+        # The lane boot pushes /tmp/c3res-root/.zfc into the client's data dir before launching it. That tree is
+        # produced by the serve-root build above, which only runs when update_ini is on - so a lane with the stand-in
+        # off booted a client with no pak index, logged "Can't open index file" and could not install a pak it
+        # downloaded (run 48054118064, lane 6, 2026-12-08). The manifest asset is a few MB and carries the 7-file tree.
+        if: ${{ !inputs.update_ini }}
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -u
+          if [ ! -f scripts/c3res_index_only.sh ]; then
+            echo "::warning title=index::this ref predates scripts/c3res_index_only.sh - the client will boot with no pak index"
+            exit 0
+          fi
+          bash scripts/c3res_index_only.sh /tmp/c3res-root || echo "::warning title=index::could not place the ZFCategroy index; the client will log Can't open index file"
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
