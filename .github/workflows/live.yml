@@ -689,6 +689,21 @@ jobs:
           if [ -f /tmp/relay/fail ]; then echo "BOOT GATE FAILED:"; cat /tmp/relay/fail; exit 1; fi
           if [ -s ci-out/client.txt ] && ! grep -q 'versionName=unknown' ci-out/client.txt; then
             echo "lane evidence ok: $(cat ci-out/client.txt)"
+            # A versionName is not a boot. 2026-12-09, run 48180475591: the 1.1.2.6 client died at
+            # com.netease.nis.wrapper.MyApplication.attachBaseContext on all 92 relaunches (dlopen refused
+            # libnesec-x86.so, an x86 ELF, in an armeabi-v7a process), ci-out/client.txt still read
+            # versionName=1.1.2.6, and this gate reported success with no login dialog and no world. The lane
+            # writes two markers a real boot leaves: ci-out/login_ok.txt once the server logged
+            # "[ACCOUNT] <account> signed in", and "world_rendered=true" in ci-out/hero_attempts.txt once the
+            # client sent enter-map. One of them has to be there.
+            if [ -s ci-out/login_ok.txt ]; then
+              echo "boot evidence: $(cat ci-out/login_ok.txt)"
+            elif grep -qs 'world_rendered=true' ci-out/hero_attempts.txt; then
+              echo "boot evidence: $(grep -m1 'world_rendered=true' ci-out/hero_attempts.txt)"
+            else
+              echo "::error title=lane::the client is on the device but never booted: ci-out/login_ok.txt is missing and hero_attempts.txt has no world_rendered=true, so no login dialog was seen and no world was drawn - a versionName alone is not a boot"
+              exit 1
+            fi
             if [ "$OUTCOME" = "failure" ]; then
               echo "::notice title=lane::the emulator step ended non-zero after the client was read off the device - a window end, not a lane failure"
             fi
