@@ -41,6 +41,10 @@ on:
         description: "Which client to install: empty = the MediaFire Gaucho.apk every lane has used; 1126 = the patched 1.1.2.6 split bundle from the public cq2-1126-local release (four splits, ini already 127.0.0.1:8020 and autoupdate 127.0.0.1:9547)."
         type: string
         default: ""
+      splits:
+        description: "1.1.2.6 install set: minimal (base + config.armeabi_v7a, 193 MB) or full (all four splits, 380 MB - install_time_1001.apk carries the ConquerRes packs the client opens at startup)"
+        type: string
+        default: "minimal"
       gpu:
         description: "Emulator GPU mode (guest = software, the default; swiftshader_indirect to test the Standard-mode FPS fallback)"
         type: string
@@ -614,6 +618,7 @@ jobs:
           UPDATE_INI: ${{ inputs.update_ini && '1' || '' }}
           C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
           CLIENT: ${{ inputs.client }}
+          CQ2_1126_SPLITS: ${{ inputs.splits || 'minimal' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
           CI_PASSWORD: ${{ inputs.lane == '2' && secrets.LANE2CI_PASSWORD || inputs.lane == '3' && secrets.LANE3_PASSWORD || inputs.lane == '4' && secrets.LANE4_PASSWORD || inputs.lane == '5' && secrets.LANE5_PASSWORD || (inputs.lane != '1' && inputs.lane != '' && secrets.LANEX_PASSWORD) || secrets.LANE1_PASSWORD }}
         with:
