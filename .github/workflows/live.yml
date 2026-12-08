@@ -170,9 +170,13 @@ jobs:
             [ -n "$id" ] || return 1
             curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
               -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || return 1
-            tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-server 2>/dev/null || return 1
-            # proxy mode needs the sniffer too: the asset carries every bin, but a missing member must not fail the extract
-            if [ "$PROXY_MODE" = "true" ]; then tar xzf /tmp/prebuilt.tgz -C rust/target/release gaucho-proxy 2>/dev/null || true; fi
+            # EVERY member, not just the server. The asset carries 250 files - gaucho-server, gaucho-proxy and every
+            # gaucho-e2e bin - and extracting only the server left an asset-booted lane unable to run any bin-based
+            # device test: "bin& gaucho-e2e-hold" answered "rust/target/release/gaucho-e2e-hold not built (is it a
+            # [[bin]] of this commit?)" and the session's own log read "players 1", so the test looked like a negative
+            # until someone opened the error (2026-12-08, the two-hero class test, three runs). A few seconds of boot
+            # for every lane is cheaper than a lane that cannot answer the question it was dispatched to answer.
+            tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null || return 1
             chmod +x rust/target/release/gaucho-server
             return 0
           }
