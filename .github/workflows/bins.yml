@@ -134,6 +134,12 @@ jobs:
           else
             echo "no prebuilt asset for $SHA - the build below runs"
           fi
+      - name: Guard - every /class id is a class, and every reply is read
+        # Static, seconds, and it runs before any bin. A /class whose id is not a row in data/classes.json, or whose
+        # reply is thrown away, measures the fixture the bin did not get: 2026-12-08 a Taoist lane sent /class 14000
+        # (FireTaoist is 14002), change_class refused it, the reply was discarded, and every measurement in that run
+        # described the generic engine. The rule is in docs/LIVE.md; this is the part a machine can check.
+        run: python3 scripts/guard_gm_class.py
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}
