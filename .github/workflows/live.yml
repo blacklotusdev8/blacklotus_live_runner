@@ -437,8 +437,12 @@ jobs:
           if bash scripts/c3res_serve_root.sh "$C3RES_ROOT"; then
             echo "c3res: serve root ready in $(( $(date +%s) - start ))s, $(du -sm "$C3RES_ROOT" | cut -f1) MB"
           else
-            echo "::warning title=c3res::the serve root did not build, the stand-in will forward to the real CDN"
             rm -f "$C3RES_ROOT/.c3res-5200.ok"
+            if [ "${{ inputs.c3res_assert }}" = "true" ]; then
+              echo "::error title=c3res::the serve root did not build and c3res_assert is on - the assert can only pass when the client is served the set, so this run stops here instead of spending twenty minutes measuring a CDN download that will not finish"
+              exit 1
+            fi
+            echo "::warning title=c3res::the serve root did not build, the stand-in will forward to the real CDN"
           fi
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
