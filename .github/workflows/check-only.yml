@@ -13,13 +13,12 @@ run-name: check-only ${{ inputs.ref || 'main' }}
 # PRIVATE_REPO_TOKEN. Public-log policy holds - error headers and locations only, never a source line, and test
 # failures are named, not quoted.
 on:
-  # Every 30 minutes on main, so a red main is visible within half an hour instead of whenever a lane next
-  # dispatches something. Nothing else checks a push to main: the private repo's Actions are billing-blocked, so
-  # a push trigger there dies at step 1, and this repo's workflows are all dispatch-only. The lag is the trade -
-  # the merge commit is compiled by a machine, not by whoever pushed it. A scheduled run resolves main inside the
-  # job, so the run name says "main" and the sha it actually compiled goes in the log, the summary and any failure.
-  schedule:
-    - cron: '*/30 * * * *'
+  # No schedule, deliberately. One was added here on 2026-12-08 and never fired once: five due fires between 13:30 and
+  # 15:30Z produced no run. This repo's other cron is worse evidence still - prebuild is */5, which should be 288 runs a
+  # day, and it has produced exactly one scheduled run in its whole history (06:21:45Z on 2026-12-08). GitHub is dropping
+  # scheduled runs for this account, so a cron here is a safety net in appearance only, and a cron nobody can trust is
+  # worse than no cron. The gate is a dispatch: a landing is not done until a check-only run at that full sha is green
+  # (docs/LIVE.md in the private repo).
   workflow_dispatch:
     inputs:
       ref:
