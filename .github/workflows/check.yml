@@ -27,7 +27,12 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A job that reaches this limit is reported as `cancelled`, not `timed_out`, so a timeout reads like a person
+    # cancelling the run. Measured 2026-12-08: 47934296683 died at 45 min 12 s and 47952935386 at 45 min 11 s, both
+    # inside the test step, both with the later steps green - that was this clock, not an actor. The same work took
+    # 34 min on 2026-12-07 with fewer bins, so the limit had to grow with the tree. 75 min leaves the growth room
+    # without hiding a real hang: the rune-wire job's own ceiling stays at 60.
+    timeout-minutes: 75
     steps:
       - name: Ref check - a short sha is a branch name to git
         # actions/checkout only treats a raw sha as a sha at 40 characters; anything shorter becomes
