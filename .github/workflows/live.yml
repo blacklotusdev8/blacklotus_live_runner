@@ -486,7 +486,7 @@ jobs:
           sudo chmod 644 /tmp/update-host-requests.log 2>/dev/null || true
           sudo chmod -R a+rX /tmp/update-host-bodies 2>/dev/null || true
           curl -sL -o /tmp/publish_private.sh https://raw.githubusercontent.com/blacklotusdev8/blacklotus_live_runner/main/scripts/publish_private.sh
-          bash /tmp/publish_private.sh update-host update-host-requests-$RUN_ID.tgz /tmp/update-host-requests.log /tmp/update-host-bodies server.log
+          bash /tmp/publish_private.sh update-host update-host-requests-$RUN_ID.tgz /tmp/update-host-requests.log /tmp/update-host-bodies ci-out/logcat.txt server.log
       - name: Publish the pass screenshots to the private repo
         # A pass run is not a live lane: there is no relay branch, so without this the shots die with the runner
         # (run 47598907856, 2026-12-06: n0_grid.png was taken at 02:59:07Z and lost at 02:59:11Z). They go to the
