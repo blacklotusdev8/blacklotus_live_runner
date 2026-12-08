@@ -18,7 +18,7 @@ on:
         type: string
         default: main
       lane:
-        description: "Lane 1 to 9 (6 and up: branch live<N>, account lane<N>ci, secret LANEX_PASSWORD). Own server, own emulator, own control branch (live, live2, live3, live4, live5). Lane 1 also owns the phone tunnel."
+        description: "Any lane number (lane 10 runs today): 6 and up use branch live<N>, account lane<N>ci and the one shared secret LANEX_PASSWORD. Each lane owns its server, its emulator and its control branch (live, live2, ... live<N>). Lane 1 also owns the phone tunnel."
         type: string
         default: "1"
       apk_url:
@@ -46,7 +46,7 @@ on:
         type: string
         default: "swiftshader_indirect"
       account:
-        description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci). Passwords come from Actions secrets LANE1_PASSWORD..LANE5_PASSWORD."
+        description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci; 6 and up default to lane<N>ci). Passwords come from LANE1_PASSWORD..LANE5_PASSWORD, or the single shared LANEX_PASSWORD for every lane from 6 up."
         type: string
         default: ""
       pass:
