@@ -223,9 +223,19 @@ jobs:
           echo "case: no asset for $SHA yet - asking the build workflow, then waiting for its asset"
           echo "::notice title=no prebuilt asset::$SHA has no asset in ci-bins; dispatched build.yml and waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
           DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          curl -s -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+          # The dispatch's own answer is checked. A rejected POST (expired token, missing workflow scope, a renamed
+          # build.yml) used to be discarded into /dev/null, and the step then sat out its full wait for a build that
+          # was never created - a silent wait, which is the one outcome a lane cannot tell from a slow build
+          # (2026-12-08: two lanes lost a run to this step reading as a hang).
+          code=$(curl -s -o /tmp/build-dispatch.out -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
-            "$LANE_API/actions/workflows/build.yml/dispatches"
+            "$LANE_API/actions/workflows/build.yml/dispatches")
+          if [ "$code" != "204" ]; then
+            echo "::error title=build dispatch refused::build.yml did not accept a dispatch for $SHA (HTTP $code: $(head -c 300 /tmp/build-dispatch.out)) - no asset exists for this sha and none is being built; fix the token or the workflow, then re-dispatch this lane"
+            exit 1
+          fi
+          echo "case: build.yml accepted the dispatch for $SHA (HTTP 204); waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
 
           waited=0
           while [ "$waited" -lt "$BUILD_WAIT_SECONDS" ]; do
@@ -240,6 +250,12 @@ jobs:
             echo "  case: waiting on build $SHA - ${waited}s of ${BUILD_WAIT_SECONDS}s; build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--}"
             if [ "$waited" -eq 30 ]; then
               echo "::notice title=waiting on build::build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--} for $SHA; ${waited}s of ${BUILD_WAIT_SECONDS}s"
+            fi
+            # Three minutes in with no build run at all means the dispatch produced nothing this step can see:
+            # say so and stop, rather than waiting out the full window on a run that does not exist.
+            if [ "$waited" -eq 180 ] && [ -z "$brid" -o "$brid" = "-" ]; then
+              echo "::error title=no build running::build.yml accepted a dispatch for $SHA but no build run for it exists after ${waited}s - there is no asset for this sha and nothing is producing one; check the build workflow, then re-dispatch this lane"
+              exit 1
             fi
             case "${bstatus:-unknown}/${bconcl:--}" in
               completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
