@@ -155,6 +155,14 @@ jobs:
           fi
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
+          # The annotator lives in the PRIVATE repo, because this job checks out blacklotus_conquer at inputs.ref and
+          # `scripts/` here is that checkout. It was written into the runner repo first and every run since printed
+          # "can't open file .../scripts/bins_annotate.py" while still reporting a green bin (2026-12-08). A missing
+          # annotator means no VOID verdict, so it stops the run instead of quietly scoring cells.
+          if [ ! -f scripts/bins_annotate.py ]; then
+            echo "::error title=annotator::scripts/bins_annotate.py is not in this checkout - the bins job checks out the private repo at inputs.ref, so the annotator has to live there. Without it a bin with a void cell reads as a list of red cells."
+            exit 1
+          fi
           FAILED=0; VOIDED=0; n=0
           # An `only` that names nothing in the list runs zero bins and then reports a bare FAIL, which reads like the
           # bin failed when it never started (2026-12-08: only=e2e_nobility, a bin that was simply absent from the list).
