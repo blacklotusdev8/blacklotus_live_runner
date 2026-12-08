@@ -129,7 +129,13 @@ jobs:
             ip=$(getent ahostsv4 update1.yddzf.99.com | awk 'NR==1{print $1}')
             echo "update host: ${ip:-unresolved} - the stand-in will pass c3 data through to it"
             printf '%s' "${ip:-}" | sudo tee /tmp/update-host-ip > /dev/null
-            echo "127.0.0.1 update1.yddzf.99.com co.91.com" | sudo tee -a /etc/hosts
+            # The name is deliberately NOT pointed at loopback any more. The client runs in the guest, and if the
+            # emulator's resolver reads this file the client is handed 127.0.0.1, its download attempt dies inside
+            # the guest, and no packet reaches the stand-in - which reads as "the client asks nobody" when it
+            # actually asked and failed locally (run 48003045123: eleven requests, none to this host). The guest's
+            # own port-80 DNAT in ci_run_game.sh routes its requests to the stand-in, so the real address is the
+            # one that has to stay visible. co.91.com stays blocked: it only serves the update prompt's page.
+            echo "0.0.0.0 co.91.com" | sudo tee -a /etc/hosts
           elif ! grep -q "yddzf" /etc/hosts; then
             echo "0.0.0.0 update1.yddzf.99.com co.91.com" | sudo tee -a /etc/hosts
           fi
