@@ -662,15 +662,17 @@ jobs:
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
           UPDATE_INI: ${{ inputs.update_ini && '1' || '' }}
-          # Off on stand-in lanes: there the client fetches ZFCategroy.7z from the serve root and unpacks it
-          # itself, and a push that falls back to a plain adb push creates .ConquerOnline as the shell uid -
-          # the EACCES block that ends in "Copy fail!" before login (lane 10, run 48210207401, 02:10:59).
-          # The run that downloaded and installed 7,534 files (48169498673) ran with CQ2_ZFC_PUSH=0.
-          CQ2_ZFC_PUSH: ${{ inputs.update_ini && '0' || '1' }}
-          C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
-          # scripts/ci_run_game.sh reads CQ2_ZFC_PUSH and its own default is 1, so the workflow has to say 0 out loud.
-          # Always set, never inherited: an empty or absent value means "push", which is the state that broke boots.
+          # Off by default, one switch only: the zfc_push input. scripts/ci_run_game.sh reads CQ2_ZFC_PUSH and its
+          # own default is 1, so the workflow has to say 0 out loud, and always says it: an empty or absent value
+          # means "push", which is the state that broke boots.
+          # Why it is off: on a stand-in lane the client fetches ZFCategroy.7z from the serve root and unpacks it
+          # itself, and a push that falls back to a plain adb push creates .ConquerOnline as the shell uid - the
+          # EACCES block that ends in "Copy fail!" before login (lane 10, run 48210207401, 02:10:59). The run that
+          # downloaded and installed 7,534 files (48169498673) ran with CQ2_ZFC_PUSH=0. Deliberately NOT tied to
+          # update_ini: coupling them meant turning the stand-in off also turned the push on, which is the pairing
+          # that leaves a lane with no resource source at all.
           CQ2_ZFC_PUSH: ${{ inputs.zfc_push && '1' || '0' }}
+          C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
           CLIENT: ${{ inputs.client }}
           CQ2_1126_SPLITS: ${{ inputs.splits || 'minimal' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
