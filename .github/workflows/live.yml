@@ -290,6 +290,33 @@ jobs:
           mkdir -p rust/target/release
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
 
+          # Every asset on the release, one JSON object per line in /tmp/ci-assets.jsonl.
+          # A single page of 100 is NOT the release. On 2026-12-09 ci-bins held 127 assets; the Windwalker lane pinned
+          # d7185b4c, whose bins-<sha>.tgz had been published at 17:40:08Z, and a page-1-only lookup at 18:03Z named
+          # only bins-4bdfebae, bins-6092dd6b and bins-3f864146 - the asset was one page further in - so the lane
+          # waited its full 1800 s and failed a check that had passed. Pages until a short page comes back, so a
+          # release of any size is read whole, and the count is printed so a capped listing can never pass unseen.
+          list_assets() {
+            local page=1 cnt=0
+            : > /tmp/ci-assets.jsonl
+            [ -n "$RID" ] || return 1
+            while [ "$page" -le 20 ]; do
+              local body
+              body=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100&page=$page")
+              cnt=$(printf '%s' "$body" | jq -r 'if type=="array" then length else 0 end' 2>/dev/null)
+              [ "${cnt:-0}" -gt 0 ] || break
+              printf '%s' "$body" | jq -c '.[]?' >> /tmp/ci-assets.jsonl 2>/dev/null
+              [ "$cnt" -ge 100 ] || break
+              page=$((page+1))
+            done
+            echo "case: ci-bins holds $(wc -l < /tmp/ci-assets.jsonl) asset(s), every page read"
+            return 0
+          }
+          asset_id() {
+            list_assets || return 1
+            jq -r --arg n "$1" 'select(.name==$n) | .id' /tmp/ci-assets.jsonl 2>/dev/null | head -1
+          }
+
           # one attempt: find the asset for this sha, download it, extract the bins this job needs.
           # The release-assets endpoint returns a bare ARRAY, not {"assets": [...]}. Reading it as an object made
           # every cycle match nothing, so a lane waited the full 1800 s even with its asset already published
@@ -297,8 +324,7 @@ jobs:
           fetch_prebuilt() {
             local id=""
             [ -n "$RID" ] || return 1
-            id=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' 2>/dev/null | head -1)
+            id=$(asset_id "$NAME")
             [ -n "$id" ] || return 1
             curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
               -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || return 1
@@ -337,8 +363,8 @@ jobs:
           # picked a sha whose build was queued behind another (e6fbcc8a waited 29 minutes, d09acee7 was cancelled
           # and re-dispatched at a sha that had one). A line in the log naming the newest assets turns that wait into
           # a choice someone can act on without querying the API themselves.
-          HAVE=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-            | jq -r '[.[]? | select(.name|startswith("bins-"))] | sort_by(.updated_at) | reverse | .[0:3] | .[] | "\(.name) \(.updated_at)"' 2>/dev/null | tr '\n' ';')
+          list_assets >/dev/null
+          HAVE=$(jq -sr '[.[] | select(.name|startswith("bins-"))] | sort_by(.updated_at) | reverse | .[0:3] | .[] | "\(.name) \(.updated_at)"' /tmp/ci-assets.jsonl 2>/dev/null | tr '\n' ';')
           [ -n "$HAVE" ] && echo "case: newest shas that DO have a prebuilt asset (name;published): $HAVE"
           echo "::notice title=no prebuilt asset::$SHA has no asset in ci-bins; dispatched build.yml and waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
           DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)

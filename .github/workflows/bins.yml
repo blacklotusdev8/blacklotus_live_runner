@@ -132,8 +132,15 @@ jobs:
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
           ID=""
           if [ -n "$RID" ]; then
-            ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
+            # Every page, for the same reason live.yml does: ci-bins held 127 assets on 2026-12-09, and a page-1-only
+            # lookup missed an asset that existed (the Windwalker lane waited its full 1800 s on d7185b4c).
+            for page in 1 2 3 4 5 6 7 8 9 10; do
+              body=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100&page=$page")
+              ID=$(printf '%s' "$body" | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
+              [ -n "$ID" ] && break
+              cnt=$(printf '%s' "$body" | jq -r 'if type=="array" then length else 0 end')
+              [ "${cnt:-0}" -ge 100 ] || break
+            done
           fi
           if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
                -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null; then
