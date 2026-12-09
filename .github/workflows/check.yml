@@ -136,6 +136,13 @@ jobs:
           grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
           if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
           exit $fail
+      - name: e2e arm counts - a bin that prints checks must declare how many it owes
+        # Static, seconds, no build. scripts/check_e2e_arms.py (Wire proofs C, 34aaa461) reports three groups: a bin
+        # that prints PASS lines with no DECLARED count, one that declares but never finishes through the count, and
+        # one that does both. A non-compliant bin fails unless it is in scripts/e2e_arms_allowlist.txt, and a stale
+        # allowlist line fails too, so a new bin cannot land without declaring its arms and the debt stays a visible
+        # list. This is the instrument failure of 2026-12-09: a run that reports green with an arm missing.
+        run: python3 scripts/check_e2e_arms.py
       - name: Named tests, one line each (optional)
         # A green suite names no test: cargo's harness prints a name only when a test fails, so "this new test ran and
         # passed" cannot be read off the run above. Pass test names in the dispatch input and each prints its own
