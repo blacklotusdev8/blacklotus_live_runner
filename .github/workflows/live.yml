@@ -302,6 +302,13 @@ jobs:
           fi
 
           echo "case: no asset for $SHA yet - asking the build workflow, then waiting for its asset"
+          # Name the shas that DO have an asset. On 2026-12-09 two lanes sat out this step because the dispatcher
+          # picked a sha whose build was queued behind another (e6fbcc8a waited 29 minutes, d09acee7 was cancelled
+          # and re-dispatched at a sha that had one). A line in the log naming the newest assets turns that wait into
+          # a choice someone can act on without querying the API themselves.
+          HAVE=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+            | jq -r '[.[]? | select(.name|startswith("bins-"))] | sort_by(.updated_at) | reverse | .[0:3] | .[] | "\(.name) \(.updated_at)"' 2>/dev/null | tr '\n' ';')
+          [ -n "$HAVE" ] && echo "case: newest shas that DO have a prebuilt asset (name;published): $HAVE"
           echo "::notice title=no prebuilt asset::$SHA has no asset in ci-bins; dispatched build.yml and waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
           DISPATCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           # The dispatch's own answer is checked. A rejected POST (expired token, missing workflow scope, a renamed
