@@ -297,19 +297,32 @@ jobs:
           # waited its full 1800 s and failed a check that had passed. Pages until a short page comes back, so a
           # release of any size is read whole, and the count is printed so a capped listing can never pass unseen.
           list_assets() {
-            local page=1 cnt=0
+            local page=1 cnt=0 attempt=1 tries=3 total=0
             : > /tmp/ci-assets.jsonl
             [ -n "$RID" ] || return 1
+            # A single empty or partial first call is not a missing asset. Lane 1 run 48379267122 read a listing that
+            # named bins-d4a8ed4d and then an asset lookup one line later that returned empty, and the step waited out
+            # its full 1800 s; a retry inside the same step then saw the asset. So each page gets up to `tries` reads
+            # with a short backoff, and the count says which attempt answered. Bounded on purpose: an asset that really
+            # is absent still falls through in a few seconds instead of an hour of retries.
             while [ "$page" -le 20 ]; do
-              local body
-              body=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100&page=$page")
-              cnt=$(printf '%s' "$body" | jq -r 'if type=="array" then length else 0 end' 2>/dev/null)
-              [ "${cnt:-0}" -gt 0 ] || break
+              local body=""
+              attempt=1
+              while [ "$attempt" -le "$tries" ]; do
+                body=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100&page=$page")
+                cnt=$(printf '%s' "$body" | jq -r 'if type=="array" then length else 0 end' 2>/dev/null)
+                [ "${cnt:-0}" -gt 0 ] && break
+                echo "case: asset listing page $page attempt $attempt of $tries came back empty - retrying"
+                sleep $((attempt * 3))
+                attempt=$((attempt+1))
+              done
+              [ "${cnt:-0}" -gt 0 ] || { echo "case: asset listing page $page empty on all $tries attempts"; break; }
               printf '%s' "$body" | jq -c '.[]?' >> /tmp/ci-assets.jsonl 2>/dev/null
+              total=$((total + cnt))
               [ "$cnt" -ge 100 ] || break
               page=$((page+1))
             done
-            echo "case: ci-bins holds $(wc -l < /tmp/ci-assets.jsonl) asset(s), every page read"
+            echo "case: ci-bins holds $(wc -l < /tmp/ci-assets.jsonl) asset(s), every page read (last page answered on attempt $attempt of $tries)"
             return 0
           }
           asset_id() {
