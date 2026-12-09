@@ -651,6 +651,11 @@ jobs:
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
           UPDATE_INI: ${{ inputs.update_ini && '1' || '' }}
+          # Off on stand-in lanes: there the client fetches ZFCategroy.7z from the serve root and unpacks it
+          # itself, and a push that falls back to a plain adb push creates .ConquerOnline as the shell uid -
+          # the EACCES block that ends in "Copy fail!" before login (lane 10, run 48210207401, 02:10:59).
+          # The run that downloaded and installed 7,534 files (48169498673) ran with CQ2_ZFC_PUSH=0.
+          CQ2_ZFC_PUSH: ${{ inputs.update_ini && '0' || '1' }}
           C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
           CLIENT: ${{ inputs.client }}
           CQ2_1126_SPLITS: ${{ inputs.splits || 'minimal' }}
