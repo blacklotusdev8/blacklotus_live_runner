@@ -1,0 +1,92 @@
+name: static
+# the ref in the run name makes a static check attributable from outside, the same way check and check-only are
+run-name: static ${{ inputs.ref || 'main' }}
+# The three doc-and-data checks game-test.yml runs first, for a ref of the private server repo, with no toolchain and
+# no build: about two seconds each.
+#
+# Why it exists: game-test.yml in the private repo cannot run. That repo's Actions are billing-blocked, so a dispatch
+# there dies in three seconds with zero steps and reads to a lane as a red test result (2026-12-07, 2026-12-09). The
+# checks themselves are python3 over docs and data, so they belong on the public runner the same way the compile gate
+# does. This is the mirror of game-test.yml's first three steps, and nothing else.
+#
+# Public-log policy holds: each check's own output stays in the runner's temp dir and the log carries the verdict, the
+# exit code and the failing lines' count. No source and no data rows are printed.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full 40-character sha of the private server repo"
+        type: string
+        default: main
+      note:
+        description: "Optional: what this dispatch gates - printed in the log"
+        type: string
+        default: ""
+permissions:
+  contents: read
+# One static check per ref at a time; a queued duplicate may be the run a lane is about to read, so it waits.
+concurrency:
+  group: static-${{ inputs.ref }}
+  cancel-in-progress: false
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ref check - a short sha is a branch name to git
+        run: |
+          REF="${{ inputs.ref || 'main' }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha (git rev-parse $REF) or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
+          NOTE="${{ inputs.note }}"
+          if [ -n "$NOTE" ]; then echo "note: $NOTE"; else echo "note: none - this dispatch checks only the ref above"; fi
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - name: Static checks (coverage audit, NPC ports, map lists)
+        # Each check runs on its own and the step reports all three, so one failure does not hide the other two. The
+        # verdict per check goes into the job summary and the step fails if any of them did.
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
+          echo "checking $SHA"
+          run() {
+            name="$1"; shift
+            T0=$(date +%s)
+            "$@" > "/tmp/$name.log" 2>&1; rc=$?
+            T1=$(date +%s)
+            sed -e 's/\x1b\[[0-9;]*m//g' "/tmp/$name.log" > "/tmp/$name.plain"
+            echo "$name: $([ $rc = 0 ] && echo PASS || echo FAIL) ($((T1-T0))s, exit $rc)"
+            if [ $rc -ne 0 ]; then
+              echo "----- $name failures (first 20 lines) -----"
+              tail -20 "/tmp/$name.plain"
+              echo "----- end $name -----"
+            fi
+            echo "$name=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          }
+          run coverage python3 scripts/coverage_bins_audit.py
+          run npcs python3 tools/port_npcs.py --check
+          run maplists sh -c 'python3 tools/test_import_map_lists.py && python3 tools/import_map_lists.py --check'
+          exit 0
+      - name: Verdict
+        if: always()
+        run: |
+          echo "static ${sha:-unknown} coverage=${coverage:-FAIL} npcs=${npcs:-FAIL} maplists=${maplists:-FAIL}"
+          {
+            echo "### static ${sha:-unknown}"
+            echo ""
+            echo "- coverage audit: ${coverage:-FAIL}"
+            echo "- NPC port check: ${npcs:-FAIL}"
+            echo "- map list import: ${maplists:-FAIL}"
+            echo "- trigger: ${{ github.event_name }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${coverage:-FAIL}" != PASS ] || [ "${npcs:-FAIL}" != PASS ] || [ "${maplists:-FAIL}" != PASS ]; then
+            echo "::error title=red static::a doc-or-data check failed for ${sha:-unknown} - see the step log above"
+            exit 1
+          fi
