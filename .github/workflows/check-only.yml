@@ -93,6 +93,11 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
+      - name: Arms - every e2e bin declares its count and finishes through it
+        # Static, seconds, no build. Until 2026-12-09 this ran only in check.yml, so a bin that declares no arm
+        # count - the failure that lets a test pass without testing anything - passed this gate and landed.
+        # Clean on main at a00fe039: 19 declare and finish, 187 allowlisted, nothing new.
+        run: python3 scripts/check_e2e_arms.py
       - name: Guard - every /class id is a class, and every reply is read
         # Static, seconds, no build, and it has to run in the gate. Until 2026-12-09 this guard ran only in
         # bins.yml, so commit 36b5aa8f landed green here and then failed every bins run at that sha in eight
