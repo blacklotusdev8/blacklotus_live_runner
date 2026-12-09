@@ -80,7 +80,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/target
-          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}-v2
           restore-keys: |
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
@@ -150,7 +150,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/target
-          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}-v2
           restore-keys: |
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
