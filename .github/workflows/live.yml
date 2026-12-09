@@ -284,11 +284,18 @@ jobs:
         run: |
           set +e
           SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
+          BUILD_WAIT_SECONDS=${BUILD_WAIT_SECONDS:-1800}
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
           LANE_API=https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner
           T0=$(date +%s)
           mkdir -p rust/target/release
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          # Every value that is spliced into an API URL is checked to be digits before it is used. A substitution that
+          # returns prose, a diagnostic line or an error body must fail here, loudly and at once, never later as a 404
+          # that reads like a missing asset.
+          case "$RID" in
+            ''|*[!0-9]*) echo "::warning title=no ci-bins release::the ci-bins release lookup returned '$RID', not a release id - falling through to a local build"; RID="";;
+          esac
 
           # Every asset on the release, one JSON object per line in /tmp/ci-assets.jsonl.
           # A single page of 100 is NOT the release. On 2026-12-09 ci-bins held 127 assets; the Windwalker lane pinned
@@ -322,12 +329,25 @@ jobs:
               [ "$cnt" -ge 100 ] || break
               page=$((page+1))
             done
-            echo "case: ci-bins holds $(wc -l < /tmp/ci-assets.jsonl) asset(s), every page read (last page answered on attempt $attempt of $tries)"
+            # STDERR, not stdout. This function is called from asset_id inside a command substitution, and a
+            # diagnostic on stdout becomes part of the id: on 2026-12-09 every live lane since b867f80 read its id
+            # as "case: ci-bins holds 142 asset(s)...\n856536591", asked /releases/assets/case:... for it, got a
+            # 404 body as the archive, and sat out its full 1800 s. Diagnostics never share a channel with data.
+            echo "case: ci-bins holds $(wc -l < /tmp/ci-assets.jsonl) asset(s), every page read (last page answered on attempt $attempt of $tries)" >&2
             return 0
           }
           asset_id() {
-            list_assets || return 1
-            jq -r --arg n "$1" 'select(.name==$n) | .id' /tmp/ci-assets.jsonl 2>/dev/null | head -1
+            list_assets >/dev/null || return 1
+            local aid
+            aid=$(jq -r --arg n "$1" 'select(.name==$n) | .id' /tmp/ci-assets.jsonl 2>/dev/null | head -1)
+            # The id goes into a URL, so it is checked to be digits here. On 2026-12-09 this function returned the
+            # listing's diagnostic line followed by the id, the URL became /releases/assets/case:..., the 404 body was
+            # written over the archive, and every lane since b867f80 waited out its full 1800 s. A guard here turns
+            # that into one immediate line instead of half an hour per lane.
+            case "$aid" in
+              ''|*[!0-9]*) echo "case: asset lookup for $1 returned '$aid', which is not a numeric asset id - refusing it" >&2; return 1;;
+            esac
+            printf '%s\n' "$aid"
           }
 
           # one attempt: find the asset for this sha, download it, extract the bins this job needs.
@@ -339,8 +359,12 @@ jobs:
             [ -n "$RID" ] || return 1
             id=$(asset_id "$NAME")
             [ -n "$id" ] || return 1
-            curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-              -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || return 1
+            # -f: an HTTP error must not be written over the archive. A 404 body used to land in /tmp/prebuilt.tgz
+            # and only fail at tar, which read as "no asset" and cost the lane its full wait.
+            curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || { echo "case: asset $id download failed" >&2; return 1; }
+            tar tzf /tmp/prebuilt.tgz 2>/dev/null | grep -qE '(^|/)gaucho-server$' \
+              || { echo "case: asset $id is not a bins archive (no gaucho-server member)" >&2; return 1; }
             # EVERY member, not just the server. The asset carries 250 files - gaucho-server, gaucho-proxy and every
             # gaucho-e2e bin - and extracting only the server left an asset-booted lane unable to run any bin-based
             # device test: "bin& gaucho-e2e-hold" answered "rust/target/release/gaucho-e2e-hold not built (is it a
@@ -390,8 +414,9 @@ jobs:
             -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$SHA\"}}" \
             "$LANE_API/actions/workflows/build.yml/dispatches")
           if [ "$code" != "204" ]; then
-            echo "::error title=build dispatch refused::build.yml did not accept a dispatch for $SHA (HTTP $code: $(head -c 300 /tmp/build-dispatch.out)) - no asset exists for this sha and none is being built; fix the token or the workflow, then re-dispatch this lane"
-            exit 1
+            echo "::warning title=build dispatch refused::build.yml did not accept a dispatch for $SHA (HTTP $code: $(head -c 300 /tmp/build-dispatch.out)) - no asset exists for this sha and none is being built; compiling it here so the lane still runs"
+            echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
+            exit 0
           fi
           echo "case: build.yml accepted the dispatch for $SHA (HTTP 204); waiting up to ${BUILD_WAIT_SECONDS}s for bins-$SHA.tgz"
 
@@ -412,17 +437,24 @@ jobs:
             # Three minutes in with no build run at all means the dispatch produced nothing this step can see:
             # say so and stop, rather than waiting out the full window on a run that does not exist.
             if [ "$waited" -eq 180 ] && [ -z "$brid" -o "$brid" = "-" ]; then
-              echo "::error title=no build running::build.yml accepted a dispatch for $SHA but no build run for it exists after ${waited}s - there is no asset for this sha and nothing is producing one; check the build workflow, then re-dispatch this lane"
-              exit 1
+              echo "::warning title=no build running::build.yml accepted a dispatch for $SHA but no build run for it exists after ${waited}s - nothing is producing an asset for this sha; compiling it here so the lane still runs"
+              echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
+              exit 0
             fi
             case "${bstatus:-unknown}/${bconcl:--}" in
               completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
-                echo "::error title=build failed::the build for $SHA ended $bconcl and published no asset - fix that build (build.yml, ref $SHA); this lane will not compile its own binary"
-                exit 1;;
+                echo "::warning title=build failed::the build for $SHA ended $bconcl and published no asset - fix that build (build.yml, ref $SHA); compiling it here so the lane still runs"
+                echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
+                exit 0;;
             esac
           done
-          echo "::error title=no prebuilt asset::bins-$SHA.tgz is still missing after ${waited}s. A lane never compiles its own server: two lanes building the same sha is how they end up testing different binaries for one commit. Dispatch build.yml for $SHA (prebuild.yml does it within about five minutes of the tip settling) and re-dispatch this lane."
-          exit 1
+          # A failed fetch no longer kills the lane. This step used to exit 1 here and step 10 was gated behind it, so
+          # one bad asset lookup skipped the compile and the job died - which is how four lanes burned two hours
+          # tonight reading as "the runner is starved". Step 10 stamps CQ2_BUILD_SHA into the binary it compiles, so a
+          # locally compiled lane is still identifiable by sha; a dead lane is not.
+          echo "::warning title=no prebuilt asset::bins-$SHA.tgz is still missing after ${waited}s; compiling it here so the lane still runs. Dispatch build.yml for $SHA (prebuild.yml does it within about five minutes of the tip settling) to get the next lane a prebuilt."
+          echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
+          exit 0
       - name: Build the server
         working-directory: rust
         run: |

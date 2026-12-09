@@ -142,7 +142,11 @@ jobs:
               [ "${cnt:-0}" -ge 100 ] || break
             done
           fi
-          if [ -n "$ID" ] && curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+          # The id goes into a URL: refuse anything that is not digits (see live.yml for what a prose id cost).
+          case "$ID" in
+            ''|*[!0-9]*) [ -n "$ID" ] && echo "asset lookup for $NAME returned '$ID', not a numeric asset id - ignoring it"; ID="";;
+          esac
+          if [ -n "$ID" ] && curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
                -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null; then
             chmod +x rust/target/release/*
             T1=$(date +%s)
