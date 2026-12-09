@@ -125,6 +125,10 @@ jobs:
             ID=$(printf '%s' "$REL" | jq -r '.id // empty')
             [ -n "$ID" ] || { echo "::error title=release::could not create the $TAG release: $REL"; exit 1; }
           fi
+          # ID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$ID" in ''|*[!0-9]*) echo "::warning title=bad id::ID is '$ID', not a numeric id - ignoring it"; ID="";; esac
+
           NAME=$(basename "$ZIP")
           UP=$(curl -s -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/zip" \
             --data-binary "@$ZIP" "https://uploads.github.com/repos/blacklotusdev8/blacklotus_conquer/releases/$ID/assets?name=$NAME")

@@ -135,6 +135,9 @@ jobs:
           echo "sha $SHA, asset $NAME"
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          # RID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$RID" in ''|*[!0-9]*) echo "::warning title=bad id::RID is '$RID', not a numeric id - ignoring it"; RID="";; esac
           FOUND=""
           if [ -n "$RID" ]; then
             FOUND=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
@@ -190,8 +193,15 @@ jobs:
               "$API/releases" | jq -r '.id // empty')
           fi
           [ -n "$RID" ] || { echo "could not create or find the ci-bins release"; exit 1; }
+          # RID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$RID" in ''|*[!0-9]*) echo "::warning title=bad id::RID is '$RID', not a numeric id - ignoring it"; RID="";; esac
+          [ -n "$RID" ] || { echo "could not create or find the ci-bins release"; exit 1; }
           AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
             | jq -r --arg n "$name" '.[]? | select(.name==$n) | .id' | head -1)
+          # AID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$AID" in ''|*[!0-9]*) echo "::warning title=bad id::AID is '$AID', not a numeric id - ignoring it"; AID="";; esac
           [ -n "$AID" ] && curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$AID"
           R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
             --data-binary @/tmp/"$name" "$UP/releases/$RID/assets?name=$name")
@@ -203,6 +213,8 @@ jobs:
               | jq -r --argjson k $KEEP '. | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
             while read -r id name size; do
               [ -z "$id" ] && continue
+              # a DELETE, so the id is checked to be digits before it is used
+              case "$id" in ''|*[!0-9]*) echo "skipping prune of '$name': '$id' is not a numeric asset id"; continue;; esac
               curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$id"
               echo "pruned $name ($size bytes)"
             done < /tmp/old.txt
@@ -218,7 +230,10 @@ jobs:
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
           ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
             | jq -r --arg n "$name" '.[]? | select(.name==$n) | .id' | head -1)
-          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+          # ID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$ID" in ''|*[!0-9]*) echo "::warning title=bad id::ID is '$ID', not a numeric id - ignoring it"; ID="";; esac
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
             -o /tmp/back.tgz "$API/releases/assets/$ID"
           T1=$(date +%s)
           tar tzf /tmp/back.tgz > /dev/null && echo "download+verify seconds: $((T1-T0)), $(ls -l /tmp/back.tgz | awk '{print $5}') bytes"

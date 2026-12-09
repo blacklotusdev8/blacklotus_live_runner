@@ -57,6 +57,9 @@ jobs:
           fi
 
           RID=$(api "$PRIV_API/releases/tags/ci-bins" | jq -r '.id // empty')
+          # RID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$RID" in ''|*[!0-9]*) echo "::warning title=bad id::RID is '$RID', not a numeric id - ignoring it"; RID="";; esac
           if [ -n "$RID" ] && api "$PRIV_API/releases/$RID/assets?per_page=100" \
                | jq -e --arg n "bins-$TIP.tgz" '.[]? | select(.name==$n)' >/dev/null; then
             echo "prebuild: skipped - bins-$TIP.tgz already exists"

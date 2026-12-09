@@ -67,7 +67,14 @@ jobs:
               "$API/releases" | jq -r '.id // empty')
           fi
           if [ -z "$RID" ]; then echo "::error title=no release::could not create or find release $TAG"; exit 1; fi
+          # RID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$RID" in ''|*[!0-9]*) echo "::warning title=bad id::RID is '$RID', not a numeric id - ignoring it"; RID="";; esac
+          [ -n "$RID" ] || { echo "::error title=no release::could not create or find release $TAG"; exit 1; }
           AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
+          # AID is spliced into an API URL, so it is checked to be digits here: a substitution that returns prose or an
+          # error body must fail loudly at once, not later as a 404 that reads like a missing asset (live.yml, 2026-12-09).
+          case "$AID" in ''|*[!0-9]*) echo "::warning title=bad id::AID is '$AID', not a numeric id - ignoring it"; AID="";; esac
           if [ -n "$AID" ]; then curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$AID"; echo "replaced the existing $NAME"; fi
           R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" \
             --data-binary @"$NAME" "$UP/releases/$RID/assets?name=$NAME")
