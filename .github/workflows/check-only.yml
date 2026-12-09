@@ -93,6 +93,12 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
+      - name: Guard - every /class id is a class, and every reply is read
+        # Static, seconds, no build, and it has to run in the gate. Until 2026-12-09 this guard ran only in
+        # bins.yml, so commit 36b5aa8f landed green here and then failed every bins run at that sha in eight
+        # seconds, for two hours, on e2e_taoist_aurora.rs:194 - a discarded /class reply, which is exactly the
+        # "a test that can pass without testing anything" failure docs/LIVE.md names. Same script as bins.yml.
+        run: python3 scripts/guard_gm_class.py
       - name: cargo check --all-targets
         id: check
         working-directory: rust
