@@ -354,17 +354,24 @@ jobs:
           # The release-assets endpoint returns a bare ARRAY, not {"assets": [...]}. Reading it as an object made
           # every cycle match nothing, so a lane waited the full 1800 s even with its asset already published
           # (found 2026-12-07 from the Archer lane's log: jq: error: Cannot index array with string "assets").
+          # Return codes, because the three ways this can fail are not the same news: 1 = the release has no asset
+          # with this name, 2 = the asset is there and the download failed, 3 = it downloaded and is not a bins
+          # archive. Collapsing them made a lane print "no asset for <sha> yet" while its own diagnostic line, three
+          # entries long, listed the asset it claimed did not exist - a confident sentence wrong about the cause.
+          FETCH_HTTP=""
           fetch_prebuilt() {
             local id=""
+            FETCH_HTTP=""
             [ -n "$RID" ] || return 1
             id=$(asset_id "$NAME")
             [ -n "$id" ] || return 1
             # -f: an HTTP error must not be written over the archive. A 404 body used to land in /tmp/prebuilt.tgz
             # and only fail at tar, which read as "no asset" and cost the lane its full wait.
-            curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-              -o /tmp/prebuilt.tgz "$API/releases/assets/$id" || { echo "case: asset $id download failed" >&2; return 1; }
+            FETCH_HTTP=$(curl -sfL -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/octet-stream" -o /tmp/prebuilt.tgz "$API/releases/assets/$id")
+            [ "$?" = "0" ] || { echo "case: asset $id ($NAME) exists on the release but the download failed with HTTP ${FETCH_HTTP:-none}" >&2; return 2; }
             tar tzf /tmp/prebuilt.tgz 2>/dev/null | grep -qE '(^|/)gaucho-server$' \
-              || { echo "case: asset $id is not a bins archive (no gaucho-server member)" >&2; return 1; }
+              || { echo "case: asset $id ($NAME) downloaded but the archive holds no gaucho-server member - it is not a bins archive" >&2; return 3; }
             # EVERY member, not just the server. The asset carries 250 files - gaucho-server, gaucho-proxy and every
             # gaucho-e2e bin - and extracting only the server left an asset-booted lane unable to run any bin-based
             # device test: "bin& gaucho-e2e-hold" answered "rust/target/release/gaucho-e2e-hold not built (is it a
@@ -388,14 +395,27 @@ jobs:
                   '[.workflow_runs[]? | select((((.display_title // "") + "|" + (.name // "")) | contains("build " + $s)) and .created_at >= $t)] | sort_by(.created_at) | last | "\(.id // "-") \(.status // "-") \(.conclusion // "-")"' 2>/dev/null
           }
 
-          if fetch_prebuilt; then
+          rc=0; fetch_prebuilt || rc=$?
+          # Name the failure in words. A reader who is told "no asset" when the asset was there and the download
+          # failed will go looking in the wrong place, and that is worse than being told nothing.
+          why() {
+            case "$1" in
+              1) printf '%s' "the ci-bins release has no asset named bins-$SHA.tgz (every page of the listing was read and does not name it)";;
+              2) printf '%s' "bins-$SHA.tgz IS on the release but the download failed (HTTP ${FETCH_HTTP:-none})";;
+              3) printf '%s' "bins-$SHA.tgz downloaded but is not a bins archive (no gaucho-server member)";;
+              *) printf '%s' "the prebuilt fetch failed for an unclassified reason (rc=$1)";;
+            esac
+          }
+          if [ "$rc" = "0" ]; then
             T1=$(date +%s)
             echo "case: asset present - bins-$SHA.tgz was already published; restored in $((T1-T0)) s, no build"
             echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
             exit 0
           fi
+          WHY=$(why "$rc")
+          echo "case: no prebuilt for $SHA: $WHY"
 
-          echo "case: no asset for $SHA yet - asking the build workflow, then waiting for its asset"
+          echo "case: asking the build workflow for $SHA, then waiting for its asset"
           # Name the shas that DO have an asset. On 2026-12-09 two lanes sat out this step because the dispatcher
           # picked a sha whose build was queued behind another (e6fbcc8a waited 29 minutes, d09acee7 was cancelled
           # and re-dispatched at a sha that had one). A line in the log naming the newest assets turns that wait into
@@ -423,7 +443,9 @@ jobs:
           waited=0
           while [ "$waited" -lt "$BUILD_WAIT_SECONDS" ]; do
             sleep 30; waited=$((waited+30))
-            if fetch_prebuilt; then
+            rc=0; fetch_prebuilt || rc=$?
+            WHY=$(why "$rc")
+            if [ "$rc" = "0" ]; then
               echo "case: waiting on build $SHA - its asset arrived after ${waited} s; restored, no local build"
               echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
               exit 0
@@ -452,7 +474,7 @@ jobs:
           # one bad asset lookup skipped the compile and the job died - which is how four lanes burned two hours
           # tonight reading as "the runner is starved". Step 10 stamps CQ2_BUILD_SHA into the binary it compiles, so a
           # locally compiled lane is still identifiable by sha; a dead lane is not.
-          echo "::warning title=no prebuilt asset::bins-$SHA.tgz is still missing after ${waited}s; compiling it here so the lane still runs. Dispatch build.yml for $SHA (prebuild.yml does it within about five minutes of the tip settling) to get the next lane a prebuilt."
+          echo "::warning title=no prebuilt asset::after ${waited}s, $WHY; compiling the sha here so the lane still runs. Dispatch build.yml for $SHA (prebuild.yml does it within about five minutes of the tip settling) to get the next lane a prebuilt."
           echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
           exit 0
       - name: Build the server
