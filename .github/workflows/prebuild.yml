@@ -24,7 +24,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: prebuild-tip
+  # Per dispatch: one pending run per group, so a second prebuild tick would evict the first.
+  group: prebuild-tip-${{ github.run_id }}
   cancel-in-progress: false
 env:
   LANE_API: https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner

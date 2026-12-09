@@ -29,7 +29,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ inputs.ref }}
+  # Keyed on the dispatch as well as the sha. GitHub keeps only ONE pending run per concurrency group and a newer
+  # pending run silently replaces the older one, before either is assigned a runner, whatever cancel-in-progress says.
+  # With twelve lanes dispatching the same sha, group `build-<sha>` meant every dispatch evicted the one already
+  # queued: 48389262895 (19:43:29Z), 48390213154 (19:48:22Z) and 48390518135 (19:49:55Z) all sat pending with zero
+  # jobs for one sha and were cancelled by the next dispatch, so bins-ace63425 never existed and every lane waited on
+  # an asset nothing was building. A duplicate build costs nothing: step 5 exits when the asset already exists.
+  group: build-${{ inputs.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 env:
   # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on

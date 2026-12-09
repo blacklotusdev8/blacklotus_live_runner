@@ -38,7 +38,10 @@ permissions:
 # One check per ref at a time: a second dispatch for the same sha waits instead of compiling the same tree twice.
 # cancel-in-progress stays false, because a queued duplicate may be the run a lane is about to read.
 concurrency:
-  group: check-only-${{ inputs.ref }}
+  # Per dispatch, for the same reason build.yml is: one pending run per group means a second gate for a sha evicts
+  # the first, so a lane's gate could vanish before a runner was ever assigned to it. The 'already green for this sha'
+  # step keeps the duplicate cheap.
+  group: check-only-${{ inputs.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 env:
   # the same two settings build.yml sets: debuginfo off is the fix for a signal-9 link on a small box

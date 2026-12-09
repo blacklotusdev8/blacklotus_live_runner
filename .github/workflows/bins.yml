@@ -30,7 +30,9 @@ concurrency:
   # Keyed on the request, not one global group: GitHub keeps only one PENDING run per group, and a newer pending run
   # silently replaces the older one, so a single `bins` group let one lane's dispatch cancel another lane's queued run
   # (2026-12-08: the even-width row and the Monk fixture both lost their slot with nobody cancelling anything).
-  group: bins-${{ inputs.ref }}-${{ inputs.only }}
+  # ...and per dispatch too: two runs of the same bin on one sha (a pair re-run) are one group otherwise, and the
+  # newer pending run evicts the older before it is assigned a runner.
+  group: bins-${{ inputs.ref }}-${{ inputs.only }}-${{ github.run_id }}
   cancel-in-progress: false
 env:
   # The GM gate refuses every command unless CQ2_GM names the hero, and a bin that does not set it reads a wall of

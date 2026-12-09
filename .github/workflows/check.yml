@@ -25,7 +25,8 @@ permissions:
 # branch, no group to serialise them). cancel-in-progress stays false: a queued duplicate waits, because
 # cancelling a check is cancelling a run a lane may be waiting on.
 concurrency:
-  group: check-${{ inputs.ref }}
+  # Per dispatch: one pending run per group, so a second check for the same sha would evict the first.
+  group: check-${{ inputs.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 env:
   # debuginfo off is the fix for a signal-9 link on a small box (docs/LIVE.md, docs/lessons.md): set on
