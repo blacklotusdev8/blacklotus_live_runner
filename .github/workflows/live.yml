@@ -57,6 +57,12 @@ on:
         description: "Extra emulator flags, e.g. -prop ro.product.cpu.abilist=armeabi-v7a,armeabi"
         type: string
         default: ""
+      emulator_boot_timeout:
+        # Only for a software-emulated boot: an ARM64 guest under TCG takes many minutes to reach the launcher, and
+        # the action's own default (600 s) gives up first. Empty means the action's default, so no ordinary lane moves.
+        description: "Seconds the emulator action waits for boot before failing (empty = the action default, 600)"
+        type: string
+        default: ""
       account:
         description: "Override the lane account (lane 1 test1, lane 2 lane2ci, lane 3 blacklotus5, lane 4 lane4ci, lane 5 lane5ci; 6 and up default to lane<N>ci). Passwords come from LANE1_PASSWORD..LANE5_PASSWORD, or the single shared LANEX_PASSWORD for every lane from 6 up."
         type: string
@@ -233,7 +239,15 @@ jobs:
           echo "kvm: $(ls -l /dev/kvm 2>&1)"
           echo "cpu features: $(grep -m1 -E '^(Features|flags)' /proc/cpuinfo | cut -c1-200)"
       - name: Enable KVM
+        # A host with no /dev/kvm used to fail here, which killed the one bounded ARM experiment outright (run
+        # 48189571249 on ubuntu-24.04-arm: "Failed to open the device 'kvm': Invalid argument", exit 1). The step now
+        # reports and carries on: an x86 host that lost KVM will still fail at the emulator with a clearer message,
+        # and an ARM host can at least attempt a software boot when emulator_props carries -accel off.
         run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::warning title=no kvm::/dev/kvm is absent on this host ($(uname -m)) - the emulator has no hardware acceleration; pass -accel off in emulator_props for a software boot and raise emulator_boot_timeout"
+            exit 0
+          fi
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Prebuilt server for this sha (private release asset, from the build workflow)
@@ -645,6 +659,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none ${{ inputs.emulator_props }}
+          emulator-boot-timeout: ${{ inputs.emulator_boot_timeout != '' && inputs.emulator_boot_timeout || 600 }}
           script: bash scripts/ci_run_game.sh
       - name: Publish the packet trace to the private repo
         # Not an artifact on this repo. This repo is public, and artifacts here are downloadable by any GitHub
