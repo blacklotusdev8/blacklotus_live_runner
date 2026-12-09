@@ -16,6 +16,14 @@ on:
         description: "Space separated bin names to run; empty = every line of the list"
         type: string
         default: ""
+      server_seed:
+        description: "Harness only: GAUCHO_RNG_SEED for the server this run starts. Empty = unset, which is the live path (thread_rng). A set seed makes one cast's rolls reproducible so two runs can be compared row by row."
+        type: string
+        default: ""
+      bin_env:
+        description: "Harness only: extra VAR=value pairs added to every bin's environment line, e.g. SWEEP_CLASSES=2000"
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -146,8 +154,14 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           CQ2_WEB_PORT: "0"
+          SERVER_SEED: ${{ inputs.server_seed }}
+          BIN_ENV: ${{ inputs.bin_env }}
         run: |
           set +e
+          # Harness-only switches. GAUCHO_RNG_SEED is read by the server at boot and unset is the live path, so this
+          # line is the only place a run can turn it on; live.yml and build.yml never set it.
+          if [ -n "${SERVER_SEED:-}" ]; then export GAUCHO_RNG_SEED="$SERVER_SEED"; echo "server seed: GAUCHO_RNG_SEED set for this run (harness only)"; fi
+          if [ -n "${BIN_ENV:-}" ]; then echo "bin env: $BIN_ENV"; fi
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
           OUT=/tmp/bins; mkdir -p $OUT
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
@@ -181,7 +195,7 @@ jobs:
             if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $bin "; then continue; fi
             prep=$(echo "$prep" | xargs); envs=$(echo "$envs" | xargs); args=$(echo "$args" | xargs)
             n=$((n+1))
-            env $envs PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
+            env $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
             rc=$?
             # One damage list per probe, and a cell that was never spawned marked VOID instead of scored: without
             # those two, eighteen red cells at b4135d5f read like shape findings when two were not measurements at all
