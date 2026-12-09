@@ -153,6 +153,23 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - id: rustcver
+        run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache that survives a new sha
+        # Keyed on the lock file and the rustc version, never on the commit: a new sha restores the newest
+        # matching cache and recompiles only the crates that changed. Measured 2026-12-09: an in-place build
+        # at a sha with no asset cost 27m49s against 5m44s of test.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
+            cargo-${{ runner.os }}-
       - name: Is check-only already green for this sha?
         id: known
         env:
@@ -219,6 +236,23 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - id: rustcver
+        run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache that survives a new sha
+        # Keyed on the lock file and the rustc version, never on the commit: a new sha restores the newest
+        # matching cache and recompiles only the crates that changed. Measured 2026-12-09: an in-place build
+        # at a sha with no asset cost 27m49s against 5m44s of test.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
+            cargo-${{ runner.os }}-
       - name: Block the publisher's update host
         # "New version detected, update now?" is a modal the client raises only when its update server answers,
         # and it survives a relog and sits over a dimmed bar - the state two lanes lost a run to (2026-12-07).
