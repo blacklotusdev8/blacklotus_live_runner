@@ -1,0 +1,61 @@
+name: guards
+run-name: guards ${{ inputs.ref || 'main' }} (${{ github.event_name }})
+# The two guards whose failure stops every lane's check-only gate, on their own: no build, no emulator, no bin.
+#
+# Why it exists: a guard violation reached main three times in two nights (the taoist-aurora /class reply, the
+# missing /frame arm, rune-sturdiness:570). check-only already runs both guards, but check-only is a dispatch - it
+# runs when a lane asks for a gate, not when a commit lands. A lane that pushes without a gate therefore gets no
+# check at all, and the first thing that sees the violation is somebody else's bins run half an hour later.
+#
+# What this can and cannot see, stated plainly because the difference matters:
+# - a push to THIS repo (blacklotus_live_runner) runs both guards against the private server repo's main, in under a
+#   minute, so a red main is named within a minute of the next push here rather than after an innocent lane's bins;
+# - a push to the PRIVATE repo does not trigger this and cannot: a public repo cannot be woken by a push to a private
+#   one without a token living in the private repo, and private-repo Actions minutes are the user's to spend. That
+#   push-time check is scripts/hooks/pre-push in the private repo, installed with scripts/install-hooks.sh.
+# Nothing from the server source is printed here: the guards print verdict lines and counts only.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full 40-character sha of the private server repo"
+        type: string
+        default: main
+permissions:
+  contents: read
+# A newer push makes an older guard run's answer stale, and nothing here writes anything.
+concurrency:
+  group: guards-${{ inputs.ref || 'main' }}
+  cancel-in-progress: true
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ref check - a short sha is a branch name to git
+        run: |
+          REF="${{ inputs.ref || 'main' }}"
+          if printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,39}$'; then
+            echo "::error title=short sha::ref '$REF' is an abbreviated sha - pass the full 40-character sha or a branch name"
+            exit 1
+          fi
+          echo "ref: $REF"
+          echo "trigger: ${{ github.event_name }}"
+      - uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/blacklotus_conquer
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      # Both scripts are the private repo's own, the same two check-only and bins run. A missing script is a failure,
+      # not a skip: a guard that cannot run is indistinguishable from one with nothing to report.
+      - name: Guard - every /class id is a class, and every reply is read
+        run: |
+          test -f scripts/guard_gm_class.py || { echo "::error title=missing guard::scripts/guard_gm_class.py is not in this checkout"; exit 1; }
+          python3 scripts/guard_gm_class.py
+      - name: Guard - every e2e arm is declared and finished
+        run: |
+          test -f scripts/check_e2e_arms.py || { echo "::error title=missing guard::scripts/check_e2e_arms.py is not in this checkout"; exit 1; }
+          python3 scripts/check_e2e_arms.py
