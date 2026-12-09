@@ -99,6 +99,17 @@ on:
         description: "Phase C: after the download window, pull the client's twelve pack indexes and fail the run unless they list at least C3RES_MIN_LOOKS c3/monster looks (default 100); only then spawn /mob 1 3 0 and /mob 900 3 0 for the screenshots. Use with update_ini so the resource set is served locally."
         type: boolean
         default: false
+      zfc_push:
+        # OFF by default, because the default was the bug: the publisher's update host is null-routed on purpose, so
+        # the update-host stand-in plus the c3res serve root ARE the client's resource source. A pre-launch push of 7
+        # files into the client's data dir is what precedes "Copy fail!" and a boot that never reaches a login screen
+        # (2026-12-09: lane 10's two failed boots pushed 7 files and died, its two good boots pushed 0 and pulled from
+        # the stand-in, served_local 7534; lane 7 run 48222826945 pushed 7 and sat at served_local 0). This is the only
+        # switch for it: the value is applied in the emulator step's own env, so a CQ2_ZFC_PUSH=1 written through the
+        # server_env input is overridden here rather than silently deciding the run.
+        description: "Push the ZFCategroy tree into the client's data dir before launch. Off by default: with the update host null-routed the stand-in and the serve root are the resource source, and a pre-launch push is what leads to 'Copy fail!' and a boot with no login screen. Turn on only for a run that is testing the push itself."
+        type: boolean
+        default: false
       server_env:
         # Test switches only, e.g. CQ2_QUEST_UNIT_OFFSET=20 or CQ2_TRACE_KEY=/tmp/session.dump. Never a secret:
         # this block is plaintext in the dispatch payload and in the run log. Secrets go in Actions secrets.
@@ -657,6 +668,9 @@ jobs:
           # The run that downloaded and installed 7,534 files (48169498673) ran with CQ2_ZFC_PUSH=0.
           CQ2_ZFC_PUSH: ${{ inputs.update_ini && '0' || '1' }}
           C3RES_ASSERT: ${{ inputs.c3res_assert && '1' || '' }}
+          # scripts/ci_run_game.sh reads CQ2_ZFC_PUSH and its own default is 1, so the workflow has to say 0 out loud.
+          # Always set, never inherited: an empty or absent value means "push", which is the state that broke boots.
+          CQ2_ZFC_PUSH: ${{ inputs.zfc_push && '1' || '0' }}
           CLIENT: ${{ inputs.client }}
           CQ2_1126_SPLITS: ${{ inputs.splits || 'minimal' }}
           CI_ACCOUNT: ${{ inputs.account != '' && inputs.account || (inputs.lane == '2' && 'lane2ci' || inputs.lane == '3' && 'blacklotus5' || inputs.lane == '4' && 'lane4ci' || inputs.lane == '5' && 'lane5ci' || (inputs.lane != '1' && inputs.lane != '' && format('lane{0}ci', inputs.lane)) || 'test1') }}
