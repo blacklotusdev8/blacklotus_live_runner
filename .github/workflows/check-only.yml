@@ -134,6 +134,45 @@ jobs:
           fi
           echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
+      - name: Failing-test name extractor
+        # A red step that prints an empty name list reads as "there were no names", which is how a run on 2026-12-10
+        # reported "1 failed" with nothing under it. So the extractor reads both shapes cargo prints (the `---- name
+        # stdout ----` header and the indented list under `failures:`) and, when it finds neither, says that instead
+        # of printing an empty section. Kept in one file so the bin step and the lib step cannot drift apart.
+        run: |
+          cat > /tmp/names_of.sh <<'SH'
+          names_of() {
+            local log="$1"
+            { awk '/^---- .* stdout ----$/{gsub(/^---- /,"");gsub(/ stdout ----$/,"");print}' "$log"
+              awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' "$log"
+            } | sort -u | head -30
+          }
+          export -f names_of
+          SH
+          . /tmp/names_of.sh
+          # Proven able to fail before it is trusted: a fixture with one failure in each shape cargo prints must come
+          # back with both names, and a fixture with a summary line and no names must come back empty so the caller's
+          # loud branch can fire. A step that prints an empty section is how a run reported "1 failed" and named
+          # nothing (2026-12-10).
+          cat > /tmp/names_fixture.log <<'FX'
+          running 2 tests
+          ---- world::gm::a_test_that_failed stdout ----
+          thread 'world::gm::a_test_that_failed' panicked at src/x.rs:1:1
+
+          failures:
+              world::gm::a_test_that_failed
+
+          test result: FAILED. 1 passed; 1 failed
+          FX
+          got=$(names_of /tmp/names_fixture.log | tr '\n' ' ')
+          echo "names_of self-test: [$got]"
+          case "$got" in
+            *a_test_that_failed*) echo "names_of self-test: PASS" ;;
+            *) echo "::error title=name extractor broken::names_of returned [$got] from a fixture holding a failing test name"; exit 1 ;;
+          esac
+          printf 'test result: FAILED. 1 failed\n' > /tmp/names_empty_fixture.log
+          [ -z "$(names_of /tmp/names_empty_fixture.log)" ] || { echo "::error title=name extractor broken::names_of invented a name from a log with none"; exit 1; }
+          echo "names_of self-test: empty stays empty"
       - name: Bin unit tests - every bin in the tree that carries tests
         # A `#[cfg(test)] mod tests` inside a bin target belongs to that bin, not the lib, so the lib step never runs
         # it. Until 2026-12-10 this step named one bin, gaucho-e2e-silent-sweep, and the gate printed ok while three
@@ -157,7 +196,7 @@ jobs:
             else
               echo "bin $name: FAILED, $n #[test] lines in the file"
               sed -e 's/\x1b\[[0-9;]*m//g' "/tmp/bintest-$name.log" > "/tmp/bintest-$name.plain"
-              awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' "/tmp/bintest-$name.plain" | sort -u | head -20
+              names_of "/tmp/bintest-$name.plain"
               failed="$failed $name"
             fi
           done
@@ -226,7 +265,10 @@ jobs:
           grep -h 'test result' /tmp/libtests.plain | sed 's/finished in.*//'
           if [ $rc -ne 0 ]; then
             echo "----- failing tests (names only, no source) -----"
-            awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' /tmp/libtests.plain | sort -u | head -30
+            names_of /tmp/libtests.plain | tee /tmp/libfail.names
+            if [ ! -s /tmp/libfail.names ]; then
+              echo "::error title=failing test not named::the lib suite reported failures and the extractor produced no name - the log format moved, read /tmp/libtests.plain; this is not the same thing as a suite that passed"
+            fi
             echo "----- end failing tests -----"
           fi
           echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
