@@ -339,7 +339,7 @@ jobs:
           }
           { echo "sha $SHA dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
             echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
-            echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
+            echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
           } > "$CI/$STATUS"
           ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
@@ -360,17 +360,27 @@ jobs:
             echo "::error title=annotator::scripts/bins_annotate.py is not in this checkout - the bins job checks out the private repo at inputs.ref, so the annotator has to live there. Without it a bin with a void cell reads as a list of red cells."
             exit 1
           fi
-          FAILED=0; VOIDED=0; n=0
+          FAILED=0; VOIDED=0; n=0; rowno=0
           # An `only` that names nothing in the list used to be caught HERE, after the build (2026-12-08: only=e2e_nobility,
           # a bin that was simply absent from the list). It is now its own step, before any build - see "Only - every name
           # an only asks for is a bin this job runs".
           while IFS='|' read -r bin prep envs args; do
+            rowno=$((rowno+1))
             bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
             if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $bin "; then continue; fi
             prep=$(echo "$prep" | xargs); envs=$(echo "$envs" | xargs); args=$(echo "$args" | xargs)
             n=$((n+1))
-            env $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$bin.txt" 2>&1
+            # The row is the unit, not the bin name (2026-12-10). A bin may legitimately appear on more than one row:
+            # gaucho-e2e-midautumn is line 93 (closed window) and line 97 (CQ2_MA_WINDOW=0101-1231, open). Naming the
+            # file by bin alone made the second run overwrite the first, so the published detail carried one of two
+            # real runs and nothing said which. A bin that appears once keeps its plain name; a bin that appears more
+            # than once carries its line number in scripts/e2e_device_free.txt, so both runs survive and a reader can
+            # go to the row.
+            rows=$(grep -cE "^[[:space:]]*$bin[[:space:]]*\|" scripts/e2e_device_free.txt)
+            slug=$bin
+            [ "${rows:-0}" -gt 1 ] && slug="$bin-r$rowno"
+            env $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
             rc=$?
             # One damage list per probe, and a cell that was never spawned marked VOID instead of scored: without
             # those two, eighteen red cells at b4135d5f read like shape findings when two were not measurements at all
@@ -379,20 +389,20 @@ jobs:
             # One numbered line, and the run stops without it. An annotator that cannot be found is indistinguishable
             # from one with nothing to do: the wrong-repo copy printed "can't open file" for a dozen runs while every
             # bin still scored (2026-12-08). See docs/LIVE.md, "A mechanism that cannot say it ran is a hope".
-            ann=$(python3 scripts/bins_annotate.py "$OUT/$bin.txt" 2>&1); av=$?
+            ann=$(python3 scripts/bins_annotate.py "$OUT/$slug.txt" 2>&1); av=$?
             echo "annotate $bin exit $av -> ${ann:-<no output>}"
             printf '%s\n' "$ann" | grep -qE '^\[ANNOTATE\] .*: [0-9]+ cell\(s\) annotated, [0-9]+ marked void' || {
               echo "::error title=annotator silent::$bin was scored without the annotator reporting what it annotated (exit $av). Nothing below can be read as annotated until scripts/bins_annotate.py prints its [ANNOTATE] line."
               exit 1; }
-            p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
+            p=$(grep -c "PASS" "$OUT/$slug.txt"); f=$(grep -c "FAIL" "$OUT/$slug.txt")
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
             { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
-              cat "$OUT/$bin.txt"
-            } > "$CI/results/bins-$SHA-${bin}.txt"
-            echo "$bin exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
+              cat "$OUT/$slug.txt"
+            } > "$CI/results/bins-$SHA-${slug}.txt"
+            echo "$slug exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 0 ] || FAILED=$((FAILED+1))
             [ $av = 3 ] && VOIDED=$((VOIDED+1))
