@@ -372,22 +372,56 @@ jobs:
           fi
           echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
+      - name: Integration suite (rust/tests)
+        id: integration-tests
+        # Every test under rust/tests/ is invisible to `cargo test --lib`: the lib target does not include them, so on
+        # 2026-12-10 two doc sentences named bins that are not cargo targets and this gate stayed green while the suite
+        # that catches it - tests/bin_names.rs - failed on main. The hole was found by a lane running the suite by hand,
+        # not by the gate whose job it is. It runs here now.
+        #
+        # Cost, measured at 65e0415b9 on 2026-12-10 (48515430579 against 48516032433, same private sha): the gate was
+        # 2 m 25 s without this step and 8 m 20 s with it; the step itself took 319 s, exit 0, 303 suites, 2334 passed.
+        # That was a cold test-target build at CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0, the pair docs/LIVE.md and
+        # docs/local-wire-proofs.md prescribe for a box that OOMs on the default profile.
+        if: ${{ (inputs.lib_tests || github.event_name == 'schedule') && steps.classify.outputs.docs_only != 'true' }}
+        working-directory: rust
+        run: |
+          set +e
+          . /tmp/names_of.sh 2>/dev/null || echo "::error title=name extractor missing::/tmp/names_of.sh was not written by the extractor step, so a failing test cannot be named"
+          T0=$(date +%s)
+          CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 cargo test --tests > /tmp/integrationtests.log 2>&1; rc=$?
+          T1=$(date +%s)
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/integrationtests.log > /tmp/integrationtests.plain
+          echo "integration test seconds: $((T1-T0)) (exit $rc)"
+          echo "integration suites reported: $(grep -c 'test result' /tmp/integrationtests.plain)"
+          grep -h 'test result' /tmp/integrationtests.plain | awk '{p+=$4; f+=$6} END {print "integration totals: " p " passed, " f " failed"}'
+          if [ $rc -ne 0 ]; then
+            echo "----- failing tests (names only, no source) -----"
+            names_of /tmp/integrationtests.plain | tee /tmp/integrationfail.names
+            if [ ! -s /tmp/integrationfail.names ]; then
+              echo "::error title=failing test not named::the integration suite reported failures and the extractor produced no name - the log format moved, read /tmp/integrationtests.plain; this is not the same thing as a suite that passed"
+            fi
+            echo "----- end failing tests -----"
+          fi
+          echo "integrationtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          exit 0
       - name: Verdict
         id: verdict
         if: always()
         run: |
-          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} bin-tests=${bintests:-not run}"
+          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run}"
           {
             echo "### check-only ${sha:-unknown}"
             echo ""
             echo "- check: ${check:-FAIL}"
             echo "- lib tests: ${libtests:-not run}"
+            echo "- integration tests: ${integrationtests:-not run}"
             echo "- bin tests: ${bintests:-not run}"
             echo "- trigger: ${{ github.event_name }}"
           } >> "$GITHUB_STEP_SUMMARY"
           # bin-tests SKIP means the bin is not in this tree, which is a pass; anything else that is not PASS fails.
           BT="${bintests:-PASS}"; [ "$BT" = SKIP ] && BT=PASS
-          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ] || [ "$BT" != PASS ]; then
+          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ] || [ "${integrationtests:-PASS}" != PASS ] || [ "$BT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
             # 2026-12-10: this line used to say "does not compile, or its lib tests fail, or its bin tests fail" whatever
             # had actually failed. Run 48493848683 failed on the bins discovery guard and the annotation named three
@@ -398,7 +432,7 @@ jobs:
             if [ -n "$failed" ]; then
               echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - failed step(s): $failed"
             else
-              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - check=${check:-not run} lib-tests=${libtests:-not run} bin-tests=${bintests:-not run}; no step reported failure itself, read the log above"
+              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - check=${check:-not run} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run}; no step reported failure itself, read the log above"
             fi
             exit 1
           fi
