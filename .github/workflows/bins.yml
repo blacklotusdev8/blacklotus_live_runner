@@ -59,6 +59,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # GATE AUDIT, first step on purpose (2026-12-10): main moved six times in one afternoon without a green gate at
+      # the sha it moved to, and each move invalidated every lane's in-flight gate. This does not fail the run - a
+      # lane's build should not go red because someone else pushed ungated - it prints the one line a lane needs to
+      # know whether to trust main today. It runs here rather than on a schedule because this repo's crons do not fire
+      # (see the note above `on:`), and a mechanism that never runs while looking like enforcement is worse than none.
+      - name: Gate audit - does main carry a green gate at its own tip?
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          auth="Authorization: token $TOKEN"
+          TIP=$(curl -s -H "$auth" "$API/commits/main" | jq -r '.sha // empty')
+          if [ -z "$TIP" ]; then echo "gate audit: could not read the private main tip"; exit 0; fi
+          RUNS=$(curl -s -H "$auth" "$API/actions/runs?per_page=100&event=workflow_dispatch" 2>/dev/null || true)
+          GREEN=$(printf '%s' "$RUNS" | jq -r --arg t "check-only $TIP" '[.workflow_runs[]? | select(.name==$t) | select(.conclusion=="success")] | length' 2>/dev/null || echo 0)
+          if [ "${GREEN:-0}" != "0" ]; then
+            echo "gate audit: main $TIP has a green check-only at that exact sha"
+          else
+            NEW=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[]? | select(.name|startswith("check-only ")) | select(.conclusion=="success")][0].name // "none"' 2>/dev/null || echo none)
+            AHEAD=$(curl -s -H "$auth" "$API/compare/${NEW#check-only }...$TIP" | jq -r '.ahead_by // "unknown"' 2>/dev/null || echo unknown)
+            echo "gate audit: main $TIP has NO green check-only at that sha; newest green $NEW, main is $AHEAD commit(s) ahead of it"
+          fi
       - name: Ref check - a short sha is a branch name to git
         run: |
           REF="${{ inputs.ref }}"
