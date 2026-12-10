@@ -50,7 +50,9 @@ jobs:
               echo "::error title=drift check blind::the runs API did not return workflow_runs (auth or rate limit): $(printf '%s' "$RUNS" | head -c 200)"
               exit 1
             fi
-            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "")] | map(select(test("[0-9a-f]{40}"))) | (.[0] // "")')
+            # The title is "check-only <sha>"; scan takes the sha itself. Taking the whole title read as a drift on the
+            # guard's second run (2026-12-10), which is the harmless direction of failure but still a wrong answer.
+            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "") | scan("[0-9a-f]{40}")] | (.[0] // "")')
           fi
           echo "last gated:  ${GATED:-none found}"
 
