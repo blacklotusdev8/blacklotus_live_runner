@@ -43,6 +43,17 @@ jobs:
           fi
           echo "ref: $REF"
           echo "trigger: ${{ github.event_name }}"
+      # A skip that reads as green is the failure this whole workflow exists to stop, so a missing token fails here
+      # with a named error instead of surfacing later as a checkout error nobody attributes to the secret.
+      - name: The private-repo token is present
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error title=missing token::PRIVATE_REPO_TOKEN is not set on this repo, so the guards cannot run. This is a failure, not a skip: a guard run that does nothing must never read as green."
+            exit 1
+          fi
+          echo "token: present (${#TOKEN} characters, value not printed)"
       - uses: actions/checkout@v4
         with:
           repository: blacklotusdev8/blacklotus_conquer
