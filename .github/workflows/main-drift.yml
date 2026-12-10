@@ -27,6 +27,10 @@ jobs:
       - name: Compare the private repo's main against the last gated sha
         env:
           PRIV_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          # The runs API needs this token in the environment: $GITHUB_TOKEN is not exported to a step by default, and an
+          # unauthenticated call answers with an error object whose .workflow_runs is null - which read as "none found"
+          # on the guard's first run (2026-12-10). A guard that cannot see the record must say so, not fail open.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
           API=https://api.github.com
@@ -40,9 +44,13 @@ jobs:
 
           GATED="${{ inputs.assume_gated }}"
           if [ -z "$GATED" ]; then
-            RUNS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+            RUNS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
               "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?status=success&per_page=30")
-            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "")] | map(select(test("[0-9a-f]{40}"))) | (.[0] // "")' 2>/dev/null)
+            if ! printf '%s' "$RUNS" | jq -e '.workflow_runs' > /dev/null 2>&1; then
+              echo "::error title=drift check blind::the runs API did not return workflow_runs (auth or rate limit): $(printf '%s' "$RUNS" | head -c 200)"
+              exit 1
+            fi
+            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "")] | map(select(test("[0-9a-f]{40}"))) | (.[0] // "")')
           fi
           echo "last gated:  ${GATED:-none found}"
 
