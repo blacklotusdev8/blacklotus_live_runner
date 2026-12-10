@@ -75,6 +75,47 @@ jobs:
           ref: ${{ inputs.ref || 'main' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+      - name: Guards present, and no pile of deletions against main - the far side of the pre-push hook
+        # Why this exists (2026-12-10): a commit built from a stale snapshot with `git add -A` reached main with 26
+        # paths deleted and 192 files shortened, one of them scripts/hooks/pre-push itself. The pre-push hook cannot
+        # answer for that case, because a hook cannot report its own absence - the clone that pushed had no hook file
+        # in it at all. So the same two questions are asked here, where the tree is pulled at the exact sha and
+        # nothing depends on the machine that pushed:
+        #   1. are the hook and the four guards in this tree;
+        #   2. does this sha leave main without more paths than the limit allows.
+        # Fail, not warn: a gate that warns is read as green by the next lane. This is the second layer - the hook
+        # stops the ordinary case before it leaves a machine, and this stops the case where no hook ran at all.
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD)
+          echo "guard tree: $SHA"
+          missing=""
+          for f in scripts/hooks/pre-push scripts/guard_gm_class.py scripts/check_e2e_arms.py scripts/guard_tree.py scripts/guard_bins_discovery.py; do
+            if [ -f "$f" ]; then echo "present  $f"; else echo "MISSING  $f"; missing="$missing $f"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=guard files missing::the tree at $SHA does not contain:$missing - a push that removes a guard leaves main unable to check the next one (2026-12-10)"
+            exit 1
+          fi
+          LIMIT=3
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          body=$(curl -s -H "Authorization: Bearer $TOKEN" "$API/compare/main...$SHA")
+          removed=$(printf '%s' "$body" | jq -r '[.files[]? | select(.status=="removed") | .filename] | length' 2>/dev/null)
+          case "$removed" in
+            ''|*[!0-9]*)
+              echo "::error title=deletion count unreadable::the compare of main against $SHA returned no readable file list: $(printf '%s' "$body" | jq -r '.message // "no message"' 2>/dev/null)"
+              exit 1 ;;
+          esac
+          ahead=$(printf '%s' "$body" | jq -r '.ahead_by // "?"'); behind=$(printf '%s' "$body" | jq -r '.behind_by // "?"')
+          echo "compare main...$SHA: ahead $ahead, behind $behind; paths main holds that this tree does not: $removed (limit $LIMIT)"
+          if [ "$removed" -gt "$LIMIT" ]; then
+            printf '%s' "$body" | jq -r '[.files[]? | select(.status=="removed") | .filename] | .[0:10][]' | sed 's/^/deleted: /'
+            echo "::error title=too many deletions::$SHA leaves main without $removed paths it holds now, over the limit of $LIMIT (this tree is $behind commits behind main). 2026-12-10: a stale checkout with 'git add -A' recorded 26 this way, including scripts/hooks/pre-push."
+            exit 1
+          fi
+          echo "guard files: 5 of 5 present; deletions against main: $removed"
       - uses: dtolnay/rust-toolchain@stable
       - id: rustcver
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
