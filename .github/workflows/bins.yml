@@ -109,18 +109,11 @@ jobs:
             case "$lib" in
               success) ACCEPT=$id; WHY="the lib suite ran and passed in it"; break ;;
               skipped|"")
-                # The suite was skipped, which is only correct for a documentation-only change. Ask the same
-                # classifier check-only asks, rather than trusting that whoever dispatched it chose well.
-                files=$(git diff --name-only "origin/main...$SHA" 2>/dev/null || git diff --name-only "main...$SHA" 2>/dev/null)
-                if [ -n "$files" ]; then
-                  only=$(printf '%s\n' "$files" | python3 scripts/classify_change.py - 2>/dev/null | sed -n 's/^docs_only=//p')
-                else
-                  only=""
-                fi
-                if [ "$only" = "true" ]; then
-                  ACCEPT=$id; WHY="the change is documentation only, so there was no suite to run"; break
-                fi
-                echo "gate: run $id is green but its lib suite was '$lib' on a change that is not documentation - not a cover" ;;
+                # The suite was skipped in it, so the run says nothing about the suite. There is no exception for a
+                # documentation-only change here: deciding that needs the change's file list, and this job checks out
+                # only the sha (no base to diff against), so a docs-only sha pays one compile gate in this job rather
+                # than being let through on a classification this step cannot check for itself.
+                echo "gate: run $id is green but its lib suite was '$lib' - not a cover" ;;
               *) echo "gate: run $id is green but its lib suite reads '$lib' - not a cover" ;;
             esac
           done
