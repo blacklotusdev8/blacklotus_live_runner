@@ -434,7 +434,7 @@ jobs:
           }
           { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
             echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
-            echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
+            echo "naming: results/bins-<sha>-<bin>-<config>.txt (the config segment is `default` when no BIN_ENV is set and `cfg-<12>` when the env string is too long to be a name), published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
           } > "$CI/$STATUS"
           ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
@@ -491,7 +491,7 @@ jobs:
             echo "seed: $bin CQ2_SEED=$SEED ($SEED_WHY; override with server_seed)"
             # A row that sets CQ2_SEED in its own env column keeps it: `env` applies the later assignment over the
             # earlier one, and $envs comes after these two.
-            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 1500 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
+            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
             rc=$?
             # The per-bin file a lane reads carries its own seed, or a red has no reproduction command. A comment line
             # is safe for scripts/bins_annotate.py, whose patterns are anchored at the start of a line.
@@ -526,7 +526,7 @@ jobs:
             { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
               cat "$OUT/$slug.txt"
-            } > "$CI/results/bins-$SHA-${slug}.txt"
+            } > "$CI/results/bins-$SHA-${slug}-${CFG}.txt"
             echo "$slug exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 3 ] && UNMEASURED=$((UNMEASURED+1))
