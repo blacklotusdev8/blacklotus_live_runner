@@ -277,17 +277,24 @@ jobs:
             # check would report on a tree it never measured (2026-12-10).
             STAMP=rust/target/release/BUILD-STAMP.txt
             if [ ! -f "$STAMP" ]; then
-              echo "::error title=no build stamp::bins-$SHA.tgz carries no BUILD-STAMP.txt, so it does not say which tree it was built from. Refusing this run: an asset named for a sha is not an asset that records one, and a run that cannot check would report on a tree it never measured. Every asset published before 2026-12-10 15:35Z carries no stamp, so the remedy for those shas is to dispatch build.yml at that sha once (which republishes it with a stamp) or to dispatch this run with force_build=true and measure the build here."
-              echo "result=NO-STAMP" >> "$GITHUB_ENV"
-              exit 1
+              # A MISSING STAMP IS AN UNKNOWN, NOT A WRONG MEASUREMENT, so it does not refuse the run: every asset
+              # published before 2026-12-10 15:35Z has no stamp, and refusing them all would spend a whole queue on a
+              # risk we lived with all day. But a bare warning is invisible to whoever reads the result hours later,
+              # so the run marks itself instead: UNSTAMPED goes into the status line and into the result file beside
+              # the sha, and an unstamped result has to be rebuilt before it counts as proof. A mismatch below is
+              # still a hard refusal, because that one is a measurement of a different tree.
+              echo "::warning title=no build stamp::bins-$SHA.tgz carries no BUILD-STAMP.txt, so it does not say which tree it was built from. This run proceeds and marks itself UNSTAMPED; rebuild that sha through build.yml to make its results stamped."
+              echo "CQ2_UNSTAMPED=1" >> "$GITHUB_ENV"
             fi
-            STAMPED=$(sed -n 's/^built_from=//p' "$STAMP" | head -1)
-            if [ "$STAMPED" != "$SHA" ]; then
+            STAMPED=$(sed -n 's/^built_from=//p' "$STAMP" 2>/dev/null | head -1)
+            [ -f "$STAMP" ] || STAMPED="" 
+            if [ -f "$STAMP" ] && [ "$STAMPED" != "$SHA" ]; then
               echo "::error title=build stamp mismatch::bins-$SHA.tgz says it was built from ${STAMPED:-nothing}, and this run is at $SHA. Refusing: the bins in it are a different build of a different tree, and every result below would describe that tree instead of this one."
               echo "result=STAMP-MISMATCH" >> "$GITHUB_ENV"
               exit 1
             fi
-            echo "build stamp ok: built_from $STAMPED at $(sed -n 's/^built_at=//p' "$STAMP" | head -1) by $(sed -n 's/^built_by=//p' "$STAMP" | head -1)"
+            [ -f "$STAMP" ] && echo "build stamp ok: built_from $STAMPED at $(sed -n 's/^built_at=//p' "$STAMP" | head -1) by $(sed -n 's/^built_by=//p' "$STAMP" | head -1)"
+            [ -f "$STAMP" ] || echo "build stamp MISSING: this run is UNSTAMPED - its results are marked and must be rebuilt to count as proof"
             chmod +x rust/target/release/*
             T1=$(date +%s)
             echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
@@ -425,7 +432,7 @@ jobs:
             done
             return 1
           }
-          { echo "sha $SHA dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
+          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
             echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
             echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
           } > "$CI/$STATUS"
@@ -645,7 +652,7 @@ jobs:
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
           # Only a file too big for a readable artifact is cut, and the cut says how many lines it dropped.
-          { echo "sha $SHA result ${result:-unknown} $(date -u +%FT%TZ)"
+          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
               # No bin files at all is a run that never reached a bin (no asset, a guard failure). Without this the
               # loop runs once on the literal glob and the file reads "== *.txt  line(s)", which looks like a parser
