@@ -123,6 +123,37 @@ jobs:
           # carrying rust files and a stray merge had put them there; every page it changed was correct, so nothing
           # in the gate had a reason to look. This line is the reason.
           printf '%s' "$body" | jq -r '[.files[]? | .filename] | map(split("/")[0]) | group_by(.) | map("\(.[0]) \(length)") | join(", ") | if . == "" then "nothing - this sha and main hold the same files" else . end' 2>/dev/null | sed 's/^/touches: /'
+      - name: Generated blocks are up to date
+        # Why this exists (2026-12-10): twice in one afternoon a change edited the code side of a generated
+        # agreement and not the doc side - the gm command help against docs/gm-commands.md, and before that the
+        # coverage page. Both were caught by a lib test, which means the fix arrived as a red gate plus a hand
+        # regeneration. A generated block that a human has to remember to regenerate gets forgotten, so the gate
+        # runs the generators itself and fails when one of them would change the tree. It sits before the toolchain
+        # because it needs no compiler and should fail in seconds, not after a build.
+        run: |
+          set -u
+          # gen_seven_day_goal.py is deliberately not here: it reads /tmp/sevenday_goals.txt, a scratch input that is
+          # not in the tree, so it cannot be checked from a clean checkout.
+          GEN="scripts/gen_class_grants.py scripts/gen_learn_levels.py scripts/gen_magic_fly.py scripts/gen_reborn_deltas.py scripts/gen_skill_rows.py scripts/gen_gm_commands.py"
+          stale=""
+          for g in $GEN; do
+            before=$(git status --porcelain)
+            if ! python3 "$g" > /tmp/gen.log 2>&1; then
+              echo "::error title=generator failed::$g exited non-zero: $(tail -2 /tmp/gen.log | tr '\n' ' ')"
+              stale="$stale $g(failed)"
+              continue
+            fi
+            after=$(git status --porcelain)
+            if [ "$before" != "$after" ]; then
+              echo "::error title=stale generated block::$g changed the tree: $(git status --porcelain | tr '\n' ' ')"
+              stale="$stale $g"
+            fi
+          done
+          if [ -n "$stale" ]; then
+            echo "generated blocks stale:$stale - run the generator and commit its output"
+            exit 1
+          fi
+          echo "generated blocks up to date: 6 generators ran, none changed the tree"
       - uses: dtolnay/rust-toolchain@stable
       - id: rustcver
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
