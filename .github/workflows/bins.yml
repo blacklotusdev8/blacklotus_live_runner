@@ -368,7 +368,20 @@ jobs:
             done; } > "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt"
           cp "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt" "$STAMPED"
           git add -A; git commit -qm "bins ${sha:-unknown} ${result:-unknown}"
-          git push -q "$URL" HEAD:ci 2>&1 | sed "s/${GH_TOKEN}/***/g" | tail -2
+          # Concurrent runs push to this branch: three bins runs were in flight at one sha on 2026-12-10, and a
+          # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
+          # onto the current tip instead of being reported and dropped - our file is its own path, so replaying
+          # the commit on top of a newer ci cannot clobber another run's evidence.
+          for attempt in 1 2 3; do
+            if git push -q "$URL" HEAD:ci 2>/tmp/cipush.err; then
+              echo "detail push: ok on attempt $attempt"
+              break
+            fi
+            sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -2
+            echo "detail push: rejected on attempt $attempt, rebasing onto the current ci tip and retrying"
+            git fetch -q "$URL" ci && git rebase -q FETCH_HEAD || { echo "detail push: could not rebase, giving up"; break; }
+            sleep 3
+          done
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
