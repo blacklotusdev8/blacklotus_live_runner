@@ -244,6 +244,12 @@ jobs:
           # keeps the two from ever being different builds of the same sha
           ls -1 | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && [ ! -L "$f" ] && echo "$f"; done > /tmp/exes.txt
           grep -qx gaucho-server /tmp/exes.txt || { echo "gaucho-server missing from target/release"; exit 1; }
+          # The stamp: the asset's name says which sha it is FOR, and this file says which tree it was built FROM. An
+          # asset named for a sha with nothing inside recording one cannot be checked by the run that downloads it, and
+          # a bins run would then report on a tree nobody checked out (2026-12-10). Written before the tar so it is
+          # inside the archive, and added to the list explicitly because it is not executable.
+          printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$(git rev-parse HEAD)" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+          echo BUILD-STAMP.txt >> /tmp/exes.txt
           echo "packing $(wc -l < /tmp/exes.txt) executables"
           tar czf /tmp/"$name" -T /tmp/exes.txt
           ls -l /tmp/"$name"

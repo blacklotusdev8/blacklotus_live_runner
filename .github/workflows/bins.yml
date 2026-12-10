@@ -271,6 +271,23 @@ jobs:
           esac
           if [ -n "$ID" ] && curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
                -o /tmp/prebuilt.tgz "$API/releases/assets/$ID" && tar xzf /tmp/prebuilt.tgz -C rust/target/release 2>/dev/null; then
+            # The stamp check, before anything is measured. The asset's name says which sha it is for; the file inside
+            # says which tree it was built from, and those are two different claims. A MISSING stamp is a refusal, not a
+            # pass: an asset that does not say what it was built from cannot be checked at all, and a run that cannot
+            # check would report on a tree it never measured (2026-12-10).
+            STAMP=rust/target/release/BUILD-STAMP.txt
+            if [ ! -f "$STAMP" ]; then
+              echo "::error title=no build stamp::bins-$SHA.tgz carries no BUILD-STAMP.txt, so it does not say which tree it was built from. Refusing this run: an asset named for a sha is not an asset that records one, and a run that cannot check would report on a tree it never measured. Every asset published before 2026-12-10 15:35Z carries no stamp, so the remedy for those shas is to dispatch build.yml at that sha once (which republishes it with a stamp) or to dispatch this run with force_build=true and measure the build here."
+              echo "result=NO-STAMP" >> "$GITHUB_ENV"
+              exit 1
+            fi
+            STAMPED=$(sed -n 's/^built_from=//p' "$STAMP" | head -1)
+            if [ "$STAMPED" != "$SHA" ]; then
+              echo "::error title=build stamp mismatch::bins-$SHA.tgz says it was built from ${STAMPED:-nothing}, and this run is at $SHA. Refusing: the bins in it are a different build of a different tree, and every result below would describe that tree instead of this one."
+              echo "result=STAMP-MISMATCH" >> "$GITHUB_ENV"
+              exit 1
+            fi
+            echo "build stamp ok: built_from $STAMPED at $(sed -n 's/^built_at=//p' "$STAMP" | head -1) by $(sed -n 's/^built_by=//p' "$STAMP" | head -1)"
             chmod +x rust/target/release/*
             T1=$(date +%s)
             echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
@@ -530,6 +547,10 @@ jobs:
           cd rust/target/release || { echo "::error title=no target::rust/target/release is missing - nothing to publish"; exit 1; }
           ls -1 | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && [ ! -L "$f" ] && echo "$f"; done > /tmp/exes.txt
           grep -qx gaucho-server /tmp/exes.txt || { echo "::error title=no server::gaucho-server is not among the executables - nothing published"; exit 1; }
+          # Same stamp build.yml writes, for the same reason: the name says which sha the asset is for, the file says
+          # which tree it was built from, and the run that downloads it checks the two agree.
+          printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$SHA" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+          echo BUILD-STAMP.txt >> /tmp/exes.txt
           echo "packing $(wc -l < /tmp/exes.txt) executables for $SHA"
           tar czf /tmp/"$NAME" -T /tmp/exes.txt || { echo "::error title=pack::tar failed for $NAME"; exit 1; }
           RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
