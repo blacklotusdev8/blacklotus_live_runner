@@ -809,14 +809,20 @@ jobs:
           arch: ${{ inputs.arch || 'x86_64' }}
           cores: 4
           ram-size: 4096M
-          # 8192M, not 4096M, and the reason is the resource set rather than the game. A lane that never downloaded
-          # the c3res set stayed on the 451 MB copy inside the APK, so 4096M was never tested against a full set:
-          # the client (339.1 MB APK) plus the 2,834.5 MB set plus the AVD's own few hundred MB comes to about
-          # 3,980-4,100 MB against a 4,096 MB partition, which is the edge and leaves nothing for a staging copy
-          # if the client downloads paks before installing them. Disk on a lane is cheap; a download that dies at
-          # 3.5 GB after forty minutes of boot looks exactly like a download still in progress, and the visual
-          # proofs it was meant to make trustworthy stay unprovable. Generous on purpose, and not sized to the
-          # current set, because the next set is not this one.
+          # 8192M is headroom for a future, larger set. It is NOT a fix for a shortage: the arithmetic that
+          # produced the first version of this comment (3,980-4,100 MB of client plus set plus AVD against a
+          # 4,096 MB partition) was arithmetic on a number the device does not report. Measured on lane 18,
+          # run 48470488400, at the 4096M setting with the whole downloaded set on the device:
+          #   df /storage/emulated -> 6,082,144 1K-blocks total (5.8 GiB), 4,531,020 used, 1,408,912 available
+          #   pak/                 -> 1,780 payload files, du -sk 2,594,208 KB (2.47 GiB)
+          # So the partition is not 4,096 MB end to end, and the full set fit with 1.34 GiB to spare. 4096M was
+          # never the constraint; nothing was ever short. Disk on a lane is cheap, so the 8192M stays - but as
+          # headroom, not as a repair. Two things to keep straight before anyone cites it:
+          #   1. 8192M has never been measured. The only lane that ran this workflow (run 48474688098) failed the
+          #      build-identity gate with BUILD_MISMATCH before it booted, so it contributed no device reading.
+          #      The only device measurement in existence is at 4096M.
+          #   2. A download that dies at 3.5 GB after forty minutes of boot looks exactly like one still in
+          #      progress, which is why the number is generous rather than tight.
           disk-size: 8192M
           target: google_apis
           disable-animations: true

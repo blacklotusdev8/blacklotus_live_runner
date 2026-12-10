@@ -184,14 +184,8 @@ jobs:
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
       - name: Prebuilt server and bins for this sha (private release asset)
-        # Same asset the live lanes use: one release build per sha, downloaded instead of rebuilt.
-        #
-        # A missing asset FAILS THE RUN BY NAME (2026-12-10). It used to fall through to the build inside `Run the
-        # bins`, which is 22-29 minutes before the first bin starts and invisible from outside: a lane saw its step
-        # running, assumed bins were slow, and reported "5-9 minutes per bin" when the bins themselves are 24-43
-        # seconds each (mastery 32 s, hpdrain 24 s, basehit 43 s, measured on 2026-12-10 against 21m56s, 29m04s and
-        # 24m10s of build in the same step). Three lanes were each waiting on a build they did not know about.
-        # The fallback stays, behind force_build, for the run whose whole point IS a build measurement.
+        # Same asset the live lanes use: one release build per sha, downloaded instead of rebuilt. Missing
+        # asset = the build below runs as before.
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
@@ -228,11 +222,7 @@ jobs:
             echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
             echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
           else
-            echo "::error title=no asset for this sha::no bins-$SHA.tgz in the ci-bins release, so this dispatch would spend 22-29 minutes of release build inside Run the bins before its first bin. Run the build workflow for $SHA first and then dispatch this run again; if the build measurement is what you want, dispatch with force_build=true."
-            # The artefact this leaves says why, rather than reading as a bin that failed: the publish step is
-            # `if: always()` and writes `result ${result:-unknown}`, so name the outcome here.
-            echo "result=NO-ASSET" >> "$GITHUB_ENV"
-            exit 1
+            echo "no prebuilt asset for $SHA - the build below runs"
           fi
       - name: Guard - every /class id is a class, and every reply is read
         # Static, seconds, and it runs before any bin. A /class whose id is not a row in data/classes.json, or whose
@@ -254,44 +244,12 @@ jobs:
             exit 1
           fi
           python3 scripts/guard_bins_discovery.py || exit 1
-      - name: Only - every name an `only` asks for is a bin this job runs
-        # Before the build, not after it (2026-12-10). Run 48477056254 spent 24m31s of release build and only then died
-        # on `only=gaucho-e2e-rune5 matches nothing in scripts/e2e_device_free.txt`: four of the five bins it asked for
-        # are in scripts/e2e_bins_baseline.txt, the list of bins this job does not run at all. The check was right and
-        # it was on the far side of the build, so a dispatch that could never run anything looked like a slow run for
-        # half an hour and was reported as "the first bin has not finished". A name that is in the baseline is named as
-        # that, because "add it to the run table" and "this job never runs it" are different answers.
-        env:
-          ONLY: ${{ inputs.only }}
-        run: |
-          set +e
-          if [ -z "$ONLY" ]; then
-            echo "only: empty - this run takes every line of scripts/e2e_device_free.txt"
-            exit 0
-          fi
-          bad=0
-          for want in $ONLY; do
-            if grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt; then
-              echo "only: $want is a bin this job runs"
-            elif grep -qx "$want" scripts/e2e_bins_baseline.txt; then
-              echo "::error title=bin this job does not run::only=$want is in scripts/e2e_bins_baseline.txt, the list of e2e bins the bins job does NOT run, so this dispatch would spend 22-29 minutes building and then run nothing. Take it off that list with the fixture it needs, or dispatch a bin that is in scripts/e2e_device_free.txt."
-              bad=1
-            else
-              echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
-              bad=1
-            fi
-          done
-          if [ "$bad" != 0 ]; then
-            echo "result=BAD-ONLY" >> "$GITHUB_ENV"
-            exit 1
-          fi
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}
           CQ2_WEB_PORT: "0"
           SERVER_SEED: ${{ inputs.server_seed }}
           BIN_ENV: ${{ inputs.bin_env }}
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set +e
           # Harness-only switches. GAUCHO_RNG_SEED is read by the server at boot and unset is the live path, so this
@@ -303,45 +261,7 @@ jobs:
           if [ -n "${SERVER_SEED:-}" ]; then export GAUCHO_RNG_SEED="$SERVER_SEED"; export CQ2_SEED="$SERVER_SEED"; echo "server seed: CQ2_SEED and GAUCHO_RNG_SEED set for this run (harness only)"; fi
           if [ -n "${BIN_ENV:-}" ]; then echo "bin env: $BIN_ENV"; fi
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
-          # $SHA, not $sha, inside this step: a write to $GITHUB_ENV reaches the next step and never this one. Every
-          # per-bin file below used ${sha:-unknown} and named its sha "unknown" (run 48477062698, 05:10Z, wrote
-          # results/bins-unknown-<bin>.txt), so the one thing per-bin publishing exists to give - which tree produced
-          # this bin - was the one thing the name could not say. Later steps still read the exported `sha`.
           OUT=/tmp/bins; mkdir -p $OUT
-          # Publish each bin's result as that bin finishes, not with the rest at the end (2026-12-10). Per-bin detail
-          # used to appear only in the last step, so a dispatch 46 minutes inside this step gave a lane nothing to
-          # read: no file on `ci`, and the job log answers BlobNotFound until the job completes, so a slow bin and a
-          # hung one looked the same. Now the bin that just finished is on `ci` within seconds of finishing, and the
-          # status file names the last bin to finish, so the bin in flight is the one with no file and a stale clock.
-          # One push per bin: a full sweep is ~84 small commits on ci, which is the price of a run that can say where
-          # it is. The end-of-run step still writes the aggregate file lanes already read, so nothing changes for them.
-          ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
-          [ -n "$ONLY_SLUG" ] || ONLY_SLUG=all
-          CI=/tmp/cibins; rm -rf "$CI"; mkdir -p "$CI/results"
-          git -C "$CI" init -q
-          git -C "$CI" config user.name ci-runner
-          git -C "$CI" config user.email ci-runner@users.noreply.github.com
-          CI_URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
-          if git -C "$CI" fetch -q "$CI_URL" ci 2>/dev/null; then git -C "$CI" checkout -q -B ci FETCH_HEAD; else git -C "$CI" checkout -q --orphan ci; fi
-          STATUS="results/bins-$SHA-${ONLY_SLUG}.status.txt"
-          ci_push() {
-            git -C "$CI" add -A
-            git -C "$CI" commit -qm "$1" || { echo "ci push: nothing to commit for: $1"; return 0; }
-            for attempt in 1 2 3; do
-              if git -C "$CI" push -q "$CI_URL" HEAD:ci 2>/tmp/cibins.err; then
-                echo "ci push ok (attempt $attempt): $1"; return 0
-              fi
-              sed "s/${GH_TOKEN}/***/g" /tmp/cibins.err | tail -2
-              git -C "$CI" fetch -q "$CI_URL" ci && git -C "$CI" rebase -q FETCH_HEAD || { echo "ci push: could not rebase, giving up on: $1"; return 1; }
-              sleep 3
-            done
-            return 1
-          }
-          { echo "sha $SHA dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
-            echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
-            echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
-          } > "$CI/$STATUS"
-          ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
             echo "BUILD skipped: using the prebuilt asset for this sha"; B=0
           else
@@ -361,9 +281,15 @@ jobs:
             exit 1
           fi
           FAILED=0; VOIDED=0; n=0
-          # An `only` that names nothing in the list used to be caught HERE, after the build (2026-12-08: only=e2e_nobility,
-          # a bin that was simply absent from the list). It is now its own step, before any build - see "Only - every name
-          # an only asks for is a bin this job runs".
+          # An `only` that names nothing in the list runs zero bins and then reports a bare FAIL, which reads like the
+          # bin failed when it never started (2026-12-08: only=e2e_nobility, a bin that was simply absent from the list).
+          if [ -n "$ONLY" ]; then
+            for want in $ONLY; do
+              grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt || {
+                echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
+                exit 1; }
+            done
+          fi
           while IFS='|' read -r bin prep envs args; do
             bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
@@ -388,12 +314,6 @@ jobs:
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
-            { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
-              echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
-              cat "$OUT/$bin.txt"
-            } > "$CI/results/bins-$SHA-${bin}.txt"
-            echo "$bin exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
-            ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 0 ] || FAILED=$((FAILED+1))
             [ $av = 3 ] && VOIDED=$((VOIDED+1))
           done < scripts/e2e_device_free.txt
@@ -461,14 +381,6 @@ jobs:
           URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
           git fetch -q "$URL" ci 2>/dev/null && git checkout -q -B ci FETCH_HEAD || git checkout -q --orphan ci
           mkdir -p results
-          # The sha is resolved here, not read from the exported one: this step runs `if: always()`, and the export
-          # lives in the Run the bins step, which a guard failure skips. Run 48474170340 died at the discovery guard
-          # on 2026-12-10 and published results/bins-unknown-e2e_dragonwarrior.txt - a detail file with no tree.
-          # From $GITHUB_WORKSPACE, never from here: this step has already cd'd into the ci clone it just made, so a
-          # plain `git rev-parse HEAD` answers with a commit on THIS branch. The first attempt at this fix did exactly
-          # that and run 48478652752 published results/bins-8b95a02...-e2e_dw_areas_... - a name that looks like a tree
-          # and is not one, which is worse than the `unknown` it replaced.
-          SHA=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
           # The bin name is part of the path. One sha, one bin, one file: an empty `only` runs the whole list and
           # gets "all", so a single-bin run can never land on another run's file.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
@@ -479,26 +391,22 @@ jobs:
           # other's evidence again (2026-12-10: a pair run's baseline was replaced by the run it was meant to be
           # diffed against, and neither file said which run had written it).
           MODE=built; [ "${CQ2_PREBUILT:-0}" = "1" ] && MODE=prebuilt
-          STAMPED="results/bins-$SHA-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
-          echo "detail file: results/bins-$SHA-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
+          STAMPED="results/bins-${sha:-unknown}-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          echo "detail file: results/bins-${sha:-unknown}-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
           # The whole file, not a tail. A 143-check bin cut to its last 80 lines loses its head, and a bin prints
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
           # Only a file too big for a readable artifact is cut, and the cut says how many lines it dropped.
-          { echo "sha $SHA result ${result:-unknown} $(date -u +%FT%TZ)"
+          { echo "sha ${sha:-unknown} result ${result:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
-              # No bin files at all is a run that never reached a bin (no asset, a guard failure). Without this the
-              # loop runs once on the literal glob and the file reads "== *.txt  line(s)", which looks like a parser
-              # fault in the artefact rather than a run that measured nothing (2026-12-10, the NO-ASSET probe).
-              [ -e "$f" ] || continue
               n=$(wc -l < "$f")
               echo "== $(basename $f) $n line(s)"
               if [ "$n" -le 4000 ]; then cat "$f"; else
                 head -2000 "$f"; echo "... $((n-4000)) line(s) dropped, $n in the file ..."; tail -2000 "$f"
               fi
-            done; } > "results/bins-$SHA-${ONLY_SLUG}.txt"
-          cp "results/bins-$SHA-${ONLY_SLUG}.txt" "$STAMPED"
-          git add -A; git commit -qm "bins $SHA ${result:-unknown}"
+            done; } > "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt"
+          cp "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt" "$STAMPED"
+          git add -A; git commit -qm "bins ${sha:-unknown} ${result:-unknown}"
           # Concurrent runs push to this branch: three bins runs were in flight at one sha on 2026-12-10, and a
           # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
           # onto the current tip instead of being reported and dropped - our file is its own path, so replaying
