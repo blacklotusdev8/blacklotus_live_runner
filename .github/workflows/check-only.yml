@@ -135,6 +135,10 @@ jobs:
           # gen_seven_day_goal.py is deliberately not here: it reads /tmp/sevenday_goals.txt, a scratch input that is
           # not in the tree, so it cannot be checked from a clean checkout.
           GEN="scripts/gen_class_grants.py scripts/gen_learn_levels.py scripts/gen_magic_fly.py scripts/gen_reborn_deltas.py scripts/gen_skill_rows.py scripts/gen_gm_commands.py"
+          # The coverage page's headline and its "Today:" sentence are counted from the tables under them. --sync-headline
+          # writes them; the audit's disagreement check then reads what the generator wrote. A check that only runs after
+          # a hand-typed number has landed is how that headline drifted a lane behind its own table twice on 2026-12-10,
+          # so the generator runs here too and a hand-typed number fails this step like any other stale block.
           stale=""
           for g in $GEN; do
             before=$(git status --porcelain)
@@ -149,11 +153,22 @@ jobs:
               stale="$stale $g"
             fi
           done
+          before=$(git status --porcelain)
+          if ! python3 scripts/coverage_bins_audit.py --sync-headline > /tmp/headline.log 2>&1; then
+            echo "::error title=headline generator failed::coverage_bins_audit.py --sync-headline exited non-zero: $(tail -2 /tmp/headline.log | tr '\n' ' ')"
+            stale="$stale coverage_bins_audit.py--sync-headline(failed)"
+          else
+            after=$(git status --porcelain)
+            if [ "$before" != "$after" ]; then
+              echo "::error title=stale headline::the coverage page's headline or Today sentence did not match the tables, and --sync-headline rewrote it: $(git status --porcelain | tr '\n' ' ')"
+              stale="$stale docs/e2e-coverage.md(headline)"
+            fi
+          fi
           if [ -n "$stale" ]; then
             echo "generated blocks stale:$stale - run the generator and commit its output"
             exit 1
           fi
-          echo "generated blocks up to date: 6 generators ran, none changed the tree"
+          echo "generated blocks up to date: 6 generators and the coverage headline, none changed the tree"
       - uses: dtolnay/rust-toolchain@stable
       - id: rustcver
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
