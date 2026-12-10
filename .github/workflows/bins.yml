@@ -349,6 +349,14 @@ jobs:
           # it is. The end-of-run step still writes the aggregate file lanes already read, so nothing changes for them.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
           [ -n "$ONLY_SLUG" ] || ONLY_SLUG=all
+          # A BIN LIST IS NOT A FILENAME. With sixteen names in only= the concatenated slug ran past the 255-byte
+          # limit and this step died with "File name too long", so the job reported FAIL while all sixteen of its bins
+          # were fine - the same root cause as the 400-character dispatch limit, one step later. Over 60 characters the
+          # slug becomes multi-<12 of sha256 of the list>, which is stable for the same list and cannot grow; the full
+          # list is still written into the file's own header, so nothing is lost by shortening the name.
+          if [ "${#ONLY_SLUG}" -gt 60 ]; then
+            ONLY_SLUG="multi-$(printf '%s' "${ONLY}" | sha256sum | cut -c1-12)"
+          fi
           CI=/tmp/cibins; rm -rf "$CI"; mkdir -p "$CI/results"
           git -C "$CI" init -q
           git -C "$CI" config user.name ci-runner
@@ -526,6 +534,11 @@ jobs:
           fi
       - name: Push the detail to the private repo (branch ci)
         if: always()
+        # This step publishes evidence; it does not decide the run. It has already turned a green run red once (the
+        # filename above), and a step whose subject is the summary must not be able to fail because of how many bins it
+        # is summarising. A failure here is visible as its own red step and a warning, and the job's verdict stays with
+        # `result`, which the bins loop sets from the per-bin outcomes.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           ONLY: ${{ inputs.only }}
@@ -548,6 +561,14 @@ jobs:
           # gets "all", so a single-bin run can never land on another run's file.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
           [ -n "$ONLY_SLUG" ] || ONLY_SLUG=all
+          # A BIN LIST IS NOT A FILENAME. With sixteen names in only= the concatenated slug ran past the 255-byte
+          # limit and this step died with "File name too long", so the job reported FAIL while all sixteen of its bins
+          # were fine - the same root cause as the 400-character dispatch limit, one step later. Over 60 characters the
+          # slug becomes multi-<12 of sha256 of the list>, which is stable for the same list and cannot grow; the full
+          # list is still written into the file's own header, so nothing is lost by shortening the name.
+          if [ "${#ONLY_SLUG}" -gt 60 ]; then
+            ONLY_SLUG="multi-$(printf '%s' "${ONLY}" | sha256sum | cut -c1-12)"
+          fi
           # Two names, on purpose. The plain one is the "latest for this sha and bin" that lanes already read, and
           # it is still last-writer-wins. The run-stamped one is immutable: it carries the run id and whether the
           # binaries were built or unpacked from the prebuilt asset, so two runs at one sha can never overwrite each
