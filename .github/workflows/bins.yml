@@ -184,8 +184,14 @@ jobs:
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
       - name: Prebuilt server and bins for this sha (private release asset)
-        # Same asset the live lanes use: one release build per sha, downloaded instead of rebuilt. Missing
-        # asset = the build below runs as before.
+        # Same asset the live lanes use: one release build per sha, downloaded instead of rebuilt.
+        #
+        # A missing asset FAILS THE RUN BY NAME (2026-12-10). It used to fall through to the build inside `Run the
+        # bins`, which is 22-29 minutes before the first bin starts and invisible from outside: a lane saw its step
+        # running, assumed bins were slow, and reported "5-9 minutes per bin" when the bins themselves are 24-43
+        # seconds each (mastery 32 s, hpdrain 24 s, basehit 43 s, measured on 2026-12-10 against 21m56s, 29m04s and
+        # 24m10s of build in the same step). Three lanes were each waiting on a build they did not know about.
+        # The fallback stays, behind force_build, for the run whose whole point IS a build measurement.
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
@@ -222,7 +228,11 @@ jobs:
             echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
             echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
           else
-            echo "no prebuilt asset for $SHA - the build below runs"
+            echo "::error title=no asset for this sha::no bins-$SHA.tgz in the ci-bins release, so this dispatch would spend 22-29 minutes of release build inside Run the bins before its first bin. Run the build workflow for $SHA first and then dispatch this run again; if the build measurement is what you want, dispatch with force_build=true."
+            # The artefact this leaves says why, rather than reading as a bin that failed: the publish step is
+            # `if: always()` and writes `result ${result:-unknown}`, so name the outcome here.
+            echo "result=NO-ASSET" >> "$GITHUB_ENV"
+            exit 1
           fi
       - name: Guard - every /class id is a class, and every reply is read
         # Static, seconds, and it runs before any bin. A /class whose id is not a row in data/classes.json, or whose
