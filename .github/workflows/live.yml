@@ -809,7 +809,15 @@ jobs:
           arch: ${{ inputs.arch || 'x86_64' }}
           cores: 4
           ram-size: 4096M
-          disk-size: 4096M
+          # 8192M, not 4096M, and the reason is the resource set rather than the game. A lane that never downloaded
+          # the c3res set stayed on the 451 MB copy inside the APK, so 4096M was never tested against a full set:
+          # the client (339.1 MB APK) plus the 2,834.5 MB set plus the AVD's own few hundred MB comes to about
+          # 3,980-4,100 MB against a 4,096 MB partition, which is the edge and leaves nothing for a staging copy
+          # if the client downloads paks before installing them. Disk on a lane is cheap; a download that dies at
+          # 3.5 GB after forty minutes of boot looks exactly like a download still in progress, and the visual
+          # proofs it was meant to make trustworthy stay unprovable. Generous on purpose, and not sized to the
+          # current set, because the next set is not this one.
+          disk-size: 8192M
           target: google_apis
           disable-animations: true
           emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none ${{ inputs.emulator_props }}
