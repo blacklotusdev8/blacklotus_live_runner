@@ -150,6 +150,13 @@ jobs:
         # seconds, for two hours, on e2e_taoist_aurora.rs:194 - a discarded /class reply, which is exactly the
         # "a test that can pass without testing anything" failure docs/LIVE.md names. Same script as bins.yml.
         run: python3 scripts/guard_gm_class.py
+      - name: Guard - every e2e bin in the tree is run by the bins job or named as not run
+        # Static, seconds, no build, and it has to run in the gate. Until 2026-12-10 this guard ran only inside the
+        # bins job, so 86f6329cc and fe7b36d2b landed two e2e bins that are in neither the run table nor the not-run
+        # baseline, and every bins dispatch at 39398d2d stopped before the first bin. A landing that makes every bins
+        # run impossible passed this gate: the same defect as a check that cannot fail, one level up. Same script as
+        # bins.yml, so the two cannot disagree about what accounted for means.
+        run: python3 scripts/guard_bins_discovery.py
       - name: Docs - no conflict marker in any tracked document
         # Static, under a second, no build. On 2026-12-10 six rebases of one branch left `>>>>>>> <sha> (subject)`
         # glued onto the end of six paragraphs in docs/lessons.md, four headings lost, and it landed: the tree
