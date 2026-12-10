@@ -1,0 +1,63 @@
+name: main-drift
+# The rule every landing tonight rests on is that main moves only by a gated fast-forward: green check-only at that
+# exact sha, matched by name, main an ancestor immediately before the push. On 2026-12-10 two lanes pushed straight to
+# main instead - seventeen commits from one, four from another - and nothing noticed for hours, because "main is a
+# gated sha" was a thing a person checked by hand at the moment they happened to look. This is that check on a clock.
+#
+# It reads the private repo's main, reads the private sha of the most recent successful check-only run (that run's own
+# name carries it: `run-name: check-only ${{ inputs.ref }}`), and fails loudly when they differ, naming the commits
+# that moved main without a gate. A guard nobody runs is not a guard, so it runs on a schedule and on demand.
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      assume_gated:
+        description: "Proof switch: pretend this sha was the last gated one, so the guard can be watched failing"
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Compare the private repo's main against the last gated sha
+        env:
+          PRIV_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          API=https://api.github.com
+          PRIV=blacklotusdev8/blacklotus_conquer
+          MAIN=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/commits/main" | jq -r '.sha // empty')
+          echo "private main: ${MAIN:-unknown}"
+          if [ -z "$MAIN" ]; then
+            echo "::error title=drift check blind::could not read the private repo's main - this is not a pass"
+            exit 1
+          fi
+
+          GATED="${{ inputs.assume_gated }}"
+          if [ -z "$GATED" ]; then
+            RUNS=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+              "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?status=success&per_page=30")
+            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "")] | map(select(test("[0-9a-f]{40}"))) | (.[0] // "")' 2>/dev/null)
+          fi
+          echo "last gated:  ${GATED:-none found}"
+
+          if [ -z "$GATED" ]; then
+            echo "::error title=no gated sha on record::no successful check-only run carries a 40-hex ref in its name, so there is no gated sha to compare main against - treat every commit as ungated until one does"
+            exit 1
+          fi
+          if [ "$GATED" = "$MAIN" ]; then
+            echo "main IS the last gated sha: $MAIN"
+            exit 0
+          fi
+
+          echo "DRIFT: main is $MAIN and the last gated sha is $GATED"
+          CMP=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/compare/$GATED...$MAIN")
+          printf '%s' "$CMP" | jq -r '.commits[]? | "  \(.sha[0:8]) \(.commit.author.name) \(.commit.message | split("\n")[0])"'
+          N=$(printf '%s' "$CMP" | jq -r '.commits | length // 0')
+          echo "::error title=main moved without a gate::main is $MAIN; the last gated sha is $GATED; $N commit(s) between them were pushed without a green check-only at their own sha - see the list above"
+          exit 1
