@@ -104,6 +104,13 @@ jobs:
         # seconds, for two hours, on e2e_taoist_aurora.rs:194 - a discarded /class reply, which is exactly the
         # "a test that can pass without testing anything" failure docs/LIVE.md names. Same script as bins.yml.
         run: python3 scripts/guard_gm_class.py
+      - name: Docs - no conflict marker in any tracked document
+        # Static, under a second, no build. On 2026-12-10 six rebases of one branch left `>>>>>>> <sha> (subject)`
+        # glued onto the end of six paragraphs in docs/lessons.md, four headings lost, and it landed: the tree
+        # compiled and every test passed, because nothing we run reads prose. The glued shape is the one that got
+        # through - a resolution script that strips lines *starting* with a marker does not strip one appended to a
+        # paragraph. Same script a lane can run locally, and it self-tests that it can fail.
+        run: python3 scripts/check_doc_markers.py --self-test && python3 scripts/check_doc_markers.py
       - name: cargo check --all-targets
         id: check
         working-directory: rust
