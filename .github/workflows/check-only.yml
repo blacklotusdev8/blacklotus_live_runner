@@ -120,7 +120,7 @@ jobs:
           # before it is gated instead of after someone reads the diff. On 2026-12-10 a docs-named branch was found
           # carrying rust files and a stray merge had put them there; every page it changed was correct, so nothing
           # in the gate had a reason to look. This line is the reason.
-          printf '%s' "$body" | jq -r '[.files[]? | .filename] | map(split("/")[0]) | group_by(.) | map("\(.[0]) \(length)") | join(", ")' 2>/dev/null | sed 's/^/touches: /'
+          printf '%s' "$body" | jq -r '[.files[]? | .filename] | map(split("/")[0]) | group_by(.) | map("\(.[0]) \(length)") | join(", ") | if . == "" then "nothing - this sha and main hold the same files" else . end' 2>/dev/null | sed 's/^/touches: /'
       - uses: dtolnay/rust-toolchain@stable
       - id: rustcver
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
