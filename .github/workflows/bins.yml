@@ -392,7 +392,7 @@ jobs:
             echo "::error title=annotator::scripts/bins_annotate.py is not in this checkout - the bins job checks out the private repo at inputs.ref, so the annotator has to live there. Without it a bin with a void cell reads as a list of red cells."
             exit 1
           fi
-          FAILED=0; VOIDED=0; n=0; rowno=0
+          FAILED=0; VOIDED=0; UNMEASURED=0; n=0; rowno=0
           # An `only` that names nothing in the list used to be caught HERE, after the build (2026-12-08: only=e2e_nobility,
           # a bin that was simply absent from the list). It is now its own step, before any build - see "Only - every name
           # an only asks for is a bin this job runs".
@@ -448,6 +448,13 @@ jobs:
             p=$(grep -c "PASS" "$OUT/$slug.txt"); f=$(grep -c "FAIL" "$OUT/$slug.txt")
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
+            # EXIT 3 IS "MEASURED NOTHING", AND IT IS NEITHER OK NOR FAIL. scripts/e2e_local.sh and Arms::finish exit 3
+            # when every declared arm skipped and none ran: an event window that is shut today (foot26 is 6.9 to 6.22),
+            # a fixture the box cannot build. The count still balances, so the process used to exit 0 - a green exit for
+            # a run that established nothing (2026-12-10). It wins over VOID: a bin that ran no arm measured nothing
+            # whatever the annotator made of its cells. It is not folded into `failed`, so the summary keeps a real red
+            # and an empty run apart, and it is not green: result below needs UNMEASURED to be zero as well.
+            [ $rc = 3 ] && st=UNMEASURED
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
             { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
@@ -455,11 +462,14 @@ jobs:
             } > "$CI/results/bins-$SHA-${slug}.txt"
             echo "$slug exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
-            [ $rc = 0 ] || FAILED=$((FAILED+1))
+            [ $rc = 3 ] && UNMEASURED=$((UNMEASURED+1))
+            [ $rc = 3 ] || { [ $rc = 0 ] || FAILED=$((FAILED+1)); }
             [ $av = 3 ] && VOIDED=$((VOIDED+1))
           done < scripts/e2e_device_free.txt
-          echo "bins run $n, failed $FAILED, void $VOIDED"
-          echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && [ $VOIDED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          # The summary names every outcome a bin can have, so a shut event window is visible in the line a lane reads
+          # rather than absent from it.
+          echo "bins run $n, failed $FAILED, void $VOIDED, unmeasured $UNMEASURED"
+          echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && [ $VOIDED = 0 ] && [ $UNMEASURED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
       - name: Publish what this job built (publish-on-build, keep the ten newest)
         # The build above is worth 22.7 minutes once unless the binaries outlive the job. This packs the executables -
         # never the target dir, which carries the stale-fingerprint hazard with a gigabyte of blast radius - into
