@@ -298,6 +298,7 @@ jobs:
           }
           { echo "sha $SHA dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
             echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
+            echo "naming: results/bins-<sha>-<bin>.txt, published as each bin finishes; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
           } > "$CI/$STATUS"
           ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
@@ -425,6 +426,10 @@ jobs:
           URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
           git fetch -q "$URL" ci 2>/dev/null && git checkout -q -B ci FETCH_HEAD || git checkout -q --orphan ci
           mkdir -p results
+          # The sha is resolved here, not read from the exported one: this step runs `if: always()`, and the export
+          # lives in the Run the bins step, which a guard failure skips. Run 48474170340 died at the discovery guard
+          # on 2026-12-10 and published results/bins-unknown-e2e_dragonwarrior.txt - a detail file with no tree.
+          SHA=$(git rev-parse HEAD)
           # The bin name is part of the path. One sha, one bin, one file: an empty `only` runs the whole list and
           # gets "all", so a single-bin run can never land on another run's file.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
@@ -435,22 +440,22 @@ jobs:
           # other's evidence again (2026-12-10: a pair run's baseline was replaced by the run it was meant to be
           # diffed against, and neither file said which run had written it).
           MODE=built; [ "${CQ2_PREBUILT:-0}" = "1" ] && MODE=prebuilt
-          STAMPED="results/bins-${sha:-unknown}-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
-          echo "detail file: results/bins-${sha:-unknown}-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
+          STAMPED="results/bins-$SHA-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          echo "detail file: results/bins-$SHA-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
           # The whole file, not a tail. A 143-check bin cut to its last 80 lines loses its head, and a bin prints
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
           # Only a file too big for a readable artifact is cut, and the cut says how many lines it dropped.
-          { echo "sha ${sha:-unknown} result ${result:-unknown} $(date -u +%FT%TZ)"
+          { echo "sha $SHA result ${result:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
               n=$(wc -l < "$f")
               echo "== $(basename $f) $n line(s)"
               if [ "$n" -le 4000 ]; then cat "$f"; else
                 head -2000 "$f"; echo "... $((n-4000)) line(s) dropped, $n in the file ..."; tail -2000 "$f"
               fi
-            done; } > "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt"
-          cp "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt" "$STAMPED"
-          git add -A; git commit -qm "bins ${sha:-unknown} ${result:-unknown}"
+            done; } > "results/bins-$SHA-${ONLY_SLUG}.txt"
+          cp "results/bins-$SHA-${ONLY_SLUG}.txt" "$STAMPED"
+          git add -A; git commit -qm "bins $SHA ${result:-unknown}"
           # Concurrent runs push to this branch: three bins runs were in flight at one sha on 2026-12-10, and a
           # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
           # onto the current tip instead of being reported and dropped - our file is its own path, so replaying
