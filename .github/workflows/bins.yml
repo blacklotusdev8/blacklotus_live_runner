@@ -95,12 +95,41 @@ jobs:
         run: |
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_live_runner
-          G=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs?per_page=100" \
-            | jq -r --arg n "check-only $SHA" '[.workflow_runs[] | select(.name==$n) | select(.conclusion=="success")][0].id // empty')
-          if [ -n "$G" ]; then
-            echo "green=1" >> "$GITHUB_OUTPUT"; echo "gate: already green - check-only run $G covers $SHA"
+          # A green check-only run only covers this sha if the lib suite was actually in it. Until 2026-12-10 any green
+          # run counted, so a run dispatched with lib_tests=false made this job skip its Compile gate - and the lib
+          # suite was then skipped by BOTH workflows, silently, for a sha that had never been tested. Run inputs are not
+          # on the run object (checked: .inputs is absent), so the answer comes from the run's own steps: the "Lib unit
+          # tests" step is success when the suite ran, skipped when it did not.
+          IDS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs?per_page=100" \
+            | jq -r --arg n "check-only $SHA" '[.workflow_runs[] | select(.name==$n) | select(.conclusion=="success")] | .[].id')
+          ACCEPT=""; WHY=""
+          for id in $IDS; do
+            lib=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs/$id/jobs" \
+              | jq -r '[.jobs[].steps[] | select(.name=="Lib unit tests") | .conclusion] | join(",")')
+            case "$lib" in
+              success) ACCEPT=$id; WHY="the lib suite ran and passed in it"; break ;;
+              skipped|"")
+                # The suite was skipped, which is only correct for a documentation-only change. Ask the same
+                # classifier check-only asks, rather than trusting that whoever dispatched it chose well.
+                files=$(git diff --name-only "origin/main...$SHA" 2>/dev/null || git diff --name-only "main...$SHA" 2>/dev/null)
+                if [ -n "$files" ]; then
+                  only=$(printf '%s\n' "$files" | python3 scripts/classify_change.py - 2>/dev/null | sed -n 's/^docs_only=//p')
+                else
+                  only=""
+                fi
+                if [ "$only" = "true" ]; then
+                  ACCEPT=$id; WHY="the change is documentation only, so there was no suite to run"; break
+                fi
+                echo "gate: run $id is green but its lib suite was '$lib' on a change that is not documentation - not a cover" ;;
+              *) echo "gate: run $id is green but its lib suite reads '$lib' - not a cover" ;;
+            esac
+          done
+          if [ -n "$ACCEPT" ]; then
+            echo "green=1" >> "$GITHUB_OUTPUT"
+            echo "gate: already green - check-only run $ACCEPT covers $SHA ($WHY)"
           else
-            echo "green=0" >> "$GITHUB_OUTPUT"; echo "gate: no green check-only run for $SHA yet, checking here"
+            echo "green=0" >> "$GITHUB_OUTPUT"
+            echo "gate: no green check-only run covers $SHA with the lib suite in it (runs seen: ${IDS:-none}), checking here"
           fi
       - name: Compile gate
         if: steps.known.outputs.green != '1'
