@@ -150,8 +150,29 @@ jobs:
             sed -n '/^failures:/,$p' /tmp/test.plain | head -200
             echo "----- end failure section -----"
           fi
-          grep -E 'no walk grids|skipped' /tmp/test.plain | head -5
-          if grep -qE 'no walk grids|skipped' /tmp/test.plain; then echo "SKIP IN CI: a skipped test is a failure"; fail=1; fi
+          # A SKIP IS A HARNESS COUNT AGAINST A NAMED TARGET, NEVER A WORD IN PROSE. This rule used to grep the whole
+          # output for "skipped", and a PASSING test named e2e::not_run_tests::names_every_skipped_stage_and_its_flag
+          # tripped it on every tree including main: check.yml went 0 successes in its last 20 runs while
+          # check-only.yml went 14, and a batch was queued behind a rule that could not pass (2026-12-10). Doc-tests
+          # are excluded by name, because rust/src/arms.rs:14 and rust/src/world/unverified.rs:10 carry ```ignore
+          # examples and an ignored documentation example is not a skipped test.
+          skips=$(awk '
+            /^ *Running /   { t=$0; sub(/^ *Running /,"",t); sub(/ .*/,"",t); target=t; next }
+            /^ *Doc-tests / { target="Doc-tests"; next }
+            /^test result:/ {
+              if (match($0, /[0-9]+ ignored/) > 0) {
+                n=substr($0, RSTART, RLENGTH); sub(/ ignored/,"",n)
+                if (n+0 > 0 && target != "Doc-tests") { print "  " target ": " $0; found=1 }
+              }
+            }
+            END { if (!found) exit 1 }
+          ' /tmp/test.plain)
+          if [ -n "$skips" ]; then
+            echo "SKIP IN CI: a skipped test is a failure, in these targets:"
+            printf '%s\n' "$skips"
+            fail=1
+          fi
+          if grep -q 'no walk grids' /tmp/test.plain; then echo "SKIP IN CI: the walk-grid tests did not run (no walk grids in the log)"; fail=1; fi
           exit $fail
       - name: e2e arm counts - a bin that prints checks must declare how many it owes
         # Static, seconds, no build. scripts/check_e2e_arms.py (Wire proofs C, 34aaa461) reports three groups: a bin
