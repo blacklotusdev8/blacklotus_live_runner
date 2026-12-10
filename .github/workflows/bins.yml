@@ -254,6 +254,37 @@ jobs:
             exit 1
           fi
           python3 scripts/guard_bins_discovery.py || exit 1
+      - name: Only - every name an `only` asks for is a bin this job runs
+        # Before the build, not after it (2026-12-10). Run 48477056254 spent 24m31s of release build and only then died
+        # on `only=gaucho-e2e-rune5 matches nothing in scripts/e2e_device_free.txt`: four of the five bins it asked for
+        # are in scripts/e2e_bins_baseline.txt, the list of bins this job does not run at all. The check was right and
+        # it was on the far side of the build, so a dispatch that could never run anything looked like a slow run for
+        # half an hour and was reported as "the first bin has not finished". A name that is in the baseline is named as
+        # that, because "add it to the run table" and "this job never runs it" are different answers.
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          set +e
+          if [ -z "$ONLY" ]; then
+            echo "only: empty - this run takes every line of scripts/e2e_device_free.txt"
+            exit 0
+          fi
+          bad=0
+          for want in $ONLY; do
+            if grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt; then
+              echo "only: $want is a bin this job runs"
+            elif grep -qx "$want" scripts/e2e_bins_baseline.txt; then
+              echo "::error title=bin this job does not run::only=$want is in scripts/e2e_bins_baseline.txt, the list of e2e bins the bins job does NOT run, so this dispatch would spend 22-29 minutes building and then run nothing. Take it off that list with the fixture it needs, or dispatch a bin that is in scripts/e2e_device_free.txt."
+              bad=1
+            else
+              echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
+              bad=1
+            fi
+          done
+          if [ "$bad" != 0 ]; then
+            echo "result=BAD-ONLY" >> "$GITHUB_ENV"
+            exit 1
+          fi
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}
@@ -330,15 +361,9 @@ jobs:
             exit 1
           fi
           FAILED=0; VOIDED=0; n=0
-          # An `only` that names nothing in the list runs zero bins and then reports a bare FAIL, which reads like the
-          # bin failed when it never started (2026-12-08: only=e2e_nobility, a bin that was simply absent from the list).
-          if [ -n "$ONLY" ]; then
-            for want in $ONLY; do
-              grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt || {
-                echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
-                exit 1; }
-            done
-          fi
+          # An `only` that names nothing in the list used to be caught HERE, after the build (2026-12-08: only=e2e_nobility,
+          # a bin that was simply absent from the list). It is now its own step, before any build - see "Only - every name
+          # an only asks for is a bin this job runs".
           while IFS='|' read -r bin prep envs args; do
             bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
