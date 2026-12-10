@@ -793,7 +793,13 @@ jobs:
           sleep 8; sed "s/$GH_TOKEN/***/g" /tmp/relay.log | tail -5
       - name: Emulator, login, then command loop
         id: emu
-        timeout-minutes: 345
+        # 90 minutes, not the round 345 it carried before. 345 is why run 48544203843 sat wedged in this step from
+        # 12:20:02Z to 14:56 and read as a hang with no guard: the guard existed and was set for most of a working
+        # day, so a 2h36m wedge never reached it. 90 is tied to what the step actually takes rather than to a round
+        # figure - the lanes that finish the command loop are done well inside an hour, and a wedge that is not
+        # caught by the relay's own heartbeat (see the heartbeat line in scripts/live_relay.sh) should still die
+        # inside a normal working session rather than five and three-quarter hours into one.
+        timeout-minutes: 90
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         env:
