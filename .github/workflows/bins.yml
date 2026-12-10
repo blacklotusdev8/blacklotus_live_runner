@@ -462,6 +462,10 @@ jobs:
           # Only a file too big for a readable artifact is cut, and the cut says how many lines it dropped.
           { echo "sha $SHA result ${result:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
+              # No bin files at all is a run that never reached a bin (no asset, a guard failure). Without this the
+              # loop runs once on the literal glob and the file reads "== *.txt  line(s)", which looks like a parser
+              # fault in the artefact rather than a run that measured nothing (2026-12-10, the NO-ASSET probe).
+              [ -e "$f" ] || continue
               n=$(wc -l < "$f")
               echo "== $(basename $f) $n line(s)"
               if [ "$n" -le 4000 ]; then cat "$f"; else
