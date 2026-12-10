@@ -60,6 +60,15 @@ jobs:
           ref: ${{ inputs.ref || 'main' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+      # The sha the guards report is the one that was checked out, passed explicitly rather than inferred: two lanes
+      # read the same commit and got different answers on 2026-12-10 because one of them scanned a stale worktree, and
+      # neither output said which tree it had read.
+      - name: The tree the guards will report
+        run: |
+          SHA=$(git rev-parse HEAD)
+          echo "private tree: $SHA (checked out at ${{ inputs.ref || 'main' }})"
+          echo "runner repo: ${{ github.sha }}"
+          echo "CQ2_GUARD_TREE=$SHA" >> "$GITHUB_ENV"
       # Both scripts are the private repo's own, the same two check-only and bins run. A missing script is a failure,
       # not a skip: a guard that cannot run is indistinguishable from one with nothing to report.
       - name: Guard - every /class id is a class, and every reply is read
