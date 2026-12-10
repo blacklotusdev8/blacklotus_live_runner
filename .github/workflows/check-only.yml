@@ -55,6 +55,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Ref check - a short sha is a branch name to git
+        id: ref-check
         # actions/checkout only treats a raw sha as a sha at 40 characters; anything shorter becomes
         # refs/heads/<ref>, the fetch fails and the run dies in checkout with nothing compiled.
         run: |
@@ -76,6 +77,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - name: Guards present, and no pile of deletions against main - the far side of the pre-push hook
+        id: far-side
         # Why this exists (2026-12-10): a commit built from a stale snapshot with `git add -A` reached main with 26
         # paths deleted and 192 files shortened, one of them scripts/hooks/pre-push itself. The pre-push hook cannot
         # answer for that case, because a hook cannot report its own absence - the clone that pushed had no hook file
@@ -125,6 +127,7 @@ jobs:
       - id: rustcver
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - name: Cargo cache that survives a new sha
+        id: cargo-cache
         # Keyed on the lock file and the rustc version, never on the commit: a new sha restores the newest
         # matching cache and recompiles only the crates that changed. Measured 2026-12-09: an in-place build
         # at a sha with no asset cost 27m49s against 5m44s of test.
@@ -140,17 +143,20 @@ jobs:
             cargo-${{ runner.os }}-${{ steps.rustcver.outputs.v }}-
             cargo-${{ runner.os }}-
       - name: Arms - every e2e bin declares its count and finishes through it
+        id: arms
         # Static, seconds, no build. Until 2026-12-09 this ran only in check.yml, so a bin that declares no arm
         # count - the failure that lets a test pass without testing anything - passed this gate and landed.
         # Clean on main at a00fe039: 19 declare and finish, 187 allowlisted, nothing new.
         run: python3 scripts/check_e2e_arms.py
       - name: Guard - every /class id is a class, and every reply is read
+        id: guard-class
         # Static, seconds, no build, and it has to run in the gate. Until 2026-12-09 this guard ran only in
         # bins.yml, so commit 36b5aa8f landed green here and then failed every bins run at that sha in eight
         # seconds, for two hours, on e2e_taoist_aurora.rs:194 - a discarded /class reply, which is exactly the
         # "a test that can pass without testing anything" failure docs/LIVE.md names. Same script as bins.yml.
         run: python3 scripts/guard_gm_class.py
       - name: Guard - every e2e bin in the tree is run by the bins job or named as not run
+        id: guard-bins-discovery
         # Static, seconds, no build, and it has to run in the gate. Until 2026-12-10 this guard ran only inside the
         # bins job, so 86f6329cc and fe7b36d2b landed two e2e bins that are in neither the run table nor the not-run
         # baseline, and every bins dispatch at 39398d2d stopped before the first bin. A landing that makes every bins
@@ -158,6 +164,7 @@ jobs:
         # bins.yml, so the two cannot disagree about what accounted for means.
         run: python3 scripts/guard_bins_discovery.py
       - name: Docs - no conflict marker in any tracked document
+        id: docs-markers
         # Static, under a second, no build. On 2026-12-10 six rebases of one branch left `>>>>>>> <sha> (subject)`
         # glued onto the end of six paragraphs in docs/lessons.md, four headings lost, and it landed: the tree
         # compiled and every test passed, because nothing we run reads prose. The glued shape is the one that got
@@ -188,6 +195,7 @@ jobs:
           echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
       - name: Failing-test name extractor
+        id: failing-test-names
         # A red step that prints an empty name list reads as "there were no names", which is how a run on 2026-12-10
         # reported "1 failed" with nothing under it. So the extractor reads both shapes cargo prints (the `---- name
         # stdout ----` header and the indented list under `failures:`) and, when it finds neither, says that instead
@@ -227,6 +235,7 @@ jobs:
           [ -z "$(names_of /tmp/names_empty_fixture.log)" ] || { echo "::error title=name extractor broken::names_of invented a name from a log with none"; exit 1; }
           echo "names_of self-test: empty stays empty"
       - name: Bin unit tests - every bin in the tree that carries tests
+        id: bin-tests
         # A `#[cfg(test)] mod tests` inside a bin target belongs to that bin, not the lib, so the lib step never runs
         # it. Until 2026-12-10 this step named one bin, gaucho-e2e-silent-sweep, and the gate printed ok while three
         # tests in gaucho-e2e-gems sat in the tree executed nowhere: a green that describes what it ran, not what
@@ -304,6 +313,7 @@ jobs:
             echo "lib suite: RUNS IN FULL - the change touches at least one path that is not documentation."
           fi
       - name: Lib unit tests
+        id: lib-tests
         # A scheduled run has no inputs, so it asks for the tests the way a dispatch does by default. A docs-only change
         # skips it, and the step above says so by name.
         if: ${{ (inputs.lib_tests || github.event_name == 'schedule') && steps.classify.outputs.docs_only != 'true' }}
@@ -327,6 +337,7 @@ jobs:
           echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
       - name: Verdict
+        id: verdict
         if: always()
         run: |
           echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} bin-tests=${bintests:-not run}"
@@ -342,6 +353,16 @@ jobs:
           BT="${bintests:-PASS}"; [ "$BT" = SKIP ] && BT=PASS
           if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ] || [ "$BT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
-            echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - this tree does not compile, or its lib tests fail, or its bin tests fail"
+            # 2026-12-10: this line used to say "does not compile, or its lib tests fail, or its bin tests fail" whatever
+            # had actually failed. Run 48493848683 failed on the bins discovery guard and the annotation named three
+            # causes it had not checked - the defect this repo spent the day removing, a red that reports on a state it
+            # did not observe. It now reads the steps context and names the steps that reported failure themselves.
+            echo '${{ toJSON(steps) }}' > /tmp/steps.json
+            failed=$(python3 -c 'import json;d=json.load(open("/tmp/steps.json"));bad=[k for k,v in d.items() if v.get("outcome")=="failure"];print(", ".join(bad) if bad else "")')
+            if [ -n "$failed" ]; then
+              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - failed step(s): $failed"
+            else
+              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - check=${check:-not run} lib-tests=${libtests:-not run} bin-tests=${bintests:-not run}; no step reported failure itself, read the log above"
+            fi
             exit 1
           fi
