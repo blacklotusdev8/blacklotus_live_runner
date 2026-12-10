@@ -429,7 +429,11 @@ jobs:
           # The sha is resolved here, not read from the exported one: this step runs `if: always()`, and the export
           # lives in the Run the bins step, which a guard failure skips. Run 48474170340 died at the discovery guard
           # on 2026-12-10 and published results/bins-unknown-e2e_dragonwarrior.txt - a detail file with no tree.
-          SHA=$(git rev-parse HEAD)
+          # From $GITHUB_WORKSPACE, never from here: this step has already cd'd into the ci clone it just made, so a
+          # plain `git rev-parse HEAD` answers with a commit on THIS branch. The first attempt at this fix did exactly
+          # that and run 48478652752 published results/bins-8b95a02...-e2e_dw_areas_... - a name that looks like a tree
+          # and is not one, which is worse than the `unknown` it replaced.
+          SHA=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
           # The bin name is part of the path. One sha, one bin, one file: an empty `only` runs the whole list and
           # gets "all", so a single-bin run can never land on another run's file.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
