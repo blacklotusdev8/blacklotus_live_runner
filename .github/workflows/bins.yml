@@ -455,6 +455,10 @@ jobs:
             # whatever the annotator made of its cells. It is not folded into `failed`, so the summary keeps a real red
             # and an empty run apart, and it is not green: result below needs UNMEASURED to be zero as well.
             [ $rc = 3 ] && st=UNMEASURED
+            # The annotator returns 4 when the file it rewrote says every declared arm skipped, which is the same
+            # outcome as exit 3 and is checked here as well: a bin that reaches the annotator without the harness line
+            # (an older tree, a bin run by hand) must not come out of this step reading as a pass.
+            [ $av = 4 ] && st=UNMEASURED
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
             { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
