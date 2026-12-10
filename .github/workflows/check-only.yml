@@ -134,32 +134,43 @@ jobs:
           fi
           echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
-      - name: Bin unit tests - the ones cargo test --lib cannot see
-        # A `#[cfg(test)] mod tests` inside a bin target belongs to that bin, not the lib, so the lib step below
-        # never runs it: it is type-checked by cargo check --all-targets and executed nowhere, occupying a row and
-        # proving nothing. Scoped to the one bin under work, because a pre-existing red in another bin's tests is
-        # not this tree's fault and must not block a landing. Guarded on the file: a ref older than the bin skips
-        # it, and a green from such a ref never covered those tests - do not read it as if it had. It runs whether
-        # or not the classifier skips the lib suite, because a docs-only skip says nothing about a bin's tests.
+      - name: Bin unit tests - every bin in the tree that carries tests
+        # A `#[cfg(test)] mod tests` inside a bin target belongs to that bin, not the lib, so the lib step never runs
+        # it. Until 2026-12-10 this step named one bin, gaucho-e2e-silent-sweep, and the gate printed ok while three
+        # tests in gaucho-e2e-gems sat in the tree executed nowhere: a green that describes what it ran, not what
+        # exists. So the list is discovered from the tree, every bin carrying tests runs, and the step fails when one
+        # of them did not run or failed - with the bin's name. It prints the decomposition it decided from: how many
+        # #[test] lines the tree holds in how many bins, and how many ran.
         working-directory: rust
         run: |
           set +e
-          if [ ! -f src/bin/gaucho-e2e-silent-sweep.rs ]; then
-            echo "bin tests: rust/src/bin/gaucho-e2e-silent-sweep.rs is not in this tree - no bin tests to run"
-            echo "bintests=SKIP" >> "$GITHUB_ENV"
-            exit 0
-          fi
           T0=$(date +%s)
-          cargo test --bin gaucho-e2e-silent-sweep > /tmp/bintests.log 2>&1; rc=$?
-          echo "bin tests seconds: $(( $(date +%s) - T0 )) (exit $rc)"
-          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/bintests.log > /tmp/bintests.plain
-          grep -h 'test result' /tmp/bintests.plain | sed 's/finished in.*//'
-          if [ $rc -ne 0 ]; then
-            echo "----- failing bin tests (names only, no source) -----"
-            awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' /tmp/bintests.plain | sort -u | head -20
-            echo "----- end failing bin tests -----"
+          total_lines=0; bins=0; ran_bins=0; ran_tests=0; failed=""
+          for f in $(grep -rl '#\[test\]' src/bin --include='*.rs' 2>/dev/null | sort); do
+            name=$(basename "$f" .rs)
+            n=$(grep -c '#\[test\]' "$f")
+            total_lines=$((total_lines + n)); bins=$((bins + 1))
+            if cargo test --bin "$name" > "/tmp/bintest-$name.log" 2>&1; then
+              k=$(grep -h '^test result' "/tmp/bintest-$name.log" | sed -E 's/^test result: ok\. ([0-9]+) passed.*/\1/' | head -1)
+              echo "bin $name: ok, ${k:-0} passed, $n #[test] lines in the file"
+              ran_bins=$((ran_bins + 1)); ran_tests=$((ran_tests + ${k:-0}))
+            else
+              echo "bin $name: FAILED, $n #[test] lines in the file"
+              sed -e 's/\x1b\[[0-9;]*m//g' "/tmp/bintest-$name.log" > "/tmp/bintest-$name.plain"
+              awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' "/tmp/bintest-$name.plain" | sort -u | head -20
+              failed="$failed $name"
+            fi
+          done
+          echo "bin tests: $ran_tests passed in $ran_bins of $bins bin(s) carrying tests; the tree holds $total_lines #[test] lines in those bins, $(( $(date +%s) - T0 )) s"
+          if [ "$ran_bins" -ne "$bins" ]; then
+            echo "::error title=bin tests did not all run::a bin carrying #[test] lines did not run:${failed:- (none reported)} - ran $ran_bins of $bins"
+            echo "bintests=FAIL" >> "$GITHUB_ENV"
+          elif [ -n "$failed" ]; then
+            echo "::error title=bin tests failed::${failed}"
+            echo "bintests=FAIL" >> "$GITHUB_ENV"
+          else
+            echo "bintests=PASS" >> "$GITHUB_ENV"
           fi
-          echo "bintests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
       - name: Classify the change - does this commit need the lib suite
         id: classify
