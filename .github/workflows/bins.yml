@@ -346,7 +346,14 @@ jobs:
           # gets "all", so a single-bin run can never land on another run's file.
           ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
           [ -n "$ONLY_SLUG" ] || ONLY_SLUG=all
-          echo "detail file: results/bins-${sha:-unknown}-${ONLY_SLUG}.txt"
+          # Two names, on purpose. The plain one is the "latest for this sha and bin" that lanes already read, and
+          # it is still last-writer-wins. The run-stamped one is immutable: it carries the run id and whether the
+          # binaries were built or unpacked from the prebuilt asset, so two runs at one sha can never overwrite each
+          # other's evidence again (2026-12-10: a pair run's baseline was replaced by the run it was meant to be
+          # diffed against, and neither file said which run had written it).
+          MODE=built; [ "${CQ2_PREBUILT:-0}" = "1" ] && MODE=prebuilt
+          STAMPED="results/bins-${sha:-unknown}-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          echo "detail file: results/bins-${sha:-unknown}-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
           # The whole file, not a tail. A 143-check bin cut to its last 80 lines loses its head, and a bin prints
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
@@ -359,6 +366,7 @@ jobs:
                 head -2000 "$f"; echo "... $((n-4000)) line(s) dropped, $n in the file ..."; tail -2000 "$f"
               fi
             done; } > "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt"
+          cp "results/bins-${sha:-unknown}-${ONLY_SLUG}.txt" "$STAMPED"
           git add -A; git commit -qm "bins ${sha:-unknown} ${result:-unknown}"
           git push -q "$URL" HEAD:ci 2>&1 | sed "s/${GH_TOKEN}/***/g" | tail -2
       - name: Fail the job when anything failed
