@@ -1,10 +1,30 @@
 name: build-apk
-# Builds a client APK for the private server: takes an official XAPK, applies the mod (tools/make_mod_base.py of the
-# private repo), points it at a server IP and an update-check host:port, signs it with the project key and publishes it
-# as a release asset of this public repo (no login needed to download). The server code is only cloned at run time.
+# Builds a client APK for the private server, points it at a server IP and an update-check host:port, signs it with
+# the project key and publishes it as a release asset of this public repo (no login needed to download). The server
+# code is only cloned at run time.
+#
+# Two modes, because there are two client shapes:
+#   direct - the 1.1.2.3 Gaucho client, which already carries the game classes. build_apk.py rewrites the server
+#            list, the recommend list, server_host.txt and the update ini and signs the result. This is the client
+#            the Rust server is tested against and the one the lanes play, so it is the one a download ships.
+#   mod    - the official XAPK, run through tools/make_mod_base.py first. That only works on a base whose
+#            classes.dex carries com/Tq/CQ2ClientAndroid: the 1.1.2.6 base is a NetEase wrapper with no game
+#            classes, so this mode stops at the mod step by design until a patchable base exists.
+#
+# publish defaults to false: the run builds the APK and keeps it as a workflow artifact. A release is only created
+# when publish is true, and never for a loopback address.
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "direct (1.1.2.3 client, ready to ship) or mod (official XAPK through make_mod_base.py)"
+        type: choice
+        options: [direct, mod]
+        default: direct
+      publish:
+        description: "Create the release. Leave false to keep the APK as an artifact only"
+        type: boolean
+        default: false
       xapk_url:
         description: "Official XAPK direct URL"
         type: string
@@ -66,21 +86,63 @@ jobs:
           curl -sL https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar -o /tmp/apktool.jar
           echo "APKTOOL=/tmp/apktool.jar" >> "$GITHUB_ENV"
       - name: Download the official XAPK
+        if: inputs.mode == 'mod'
         run: |
           curl -sL -A "Mozilla/5.0 (X11; Linux x86_64) Chrome/124 Safari/537.36" "${{ inputs.xapk_url }}" -o /tmp/cq2.xapk
           ls -la /tmp/cq2.xapk; unzip -l /tmp/cq2.xapk | head -30
       - name: Mod base
-        run: python3 tools/make_mod_base.py /tmp/cq2.xapk /tmp/work 2>&1 | tail -60
+        if: inputs.mode == 'mod'
+        run: |
+          python3 tools/make_mod_base.py /tmp/cq2.xapk /tmp/work 2>&1 | tail -60
+          echo "BASE=/tmp/work/base.apk" >> "$GITHUB_ENV"
+      - name: Download the 1.1.2.3 client
+        if: inputs.mode == 'direct'
+        run: |
+          url="https://github.com/blacklotusdev8/blacklotus_live_runner/releases/download/client-mediafire/Gaucho-1.1.2.3-mediafire.apk"
+          want="9965ae73327cc8c3c85ae4b1f2518d54fdc6a90c6ef70fa0f35a9acebc606444"
+          curl -sL --retry 3 "$url" -o /tmp/gaucho.apk
+          got=$(sha256sum /tmp/gaucho.apk | cut -d' ' -f1)
+          ls -la /tmp/gaucho.apk
+          echo "want $want"; echo "got  $got"
+          [ "$got" = "$want" ] || { echo "the client asset does not match the digest this workflow pins"; exit 1; }
+          echo "BASE=/tmp/gaucho.apk" >> "$GITHUB_ENV"
       - name: Point at the server and sign
         run: |
           mkdir -p out
-          python3 tools/build_apk.py "${{ inputs.ip }}" --base /tmp/work/base.apk --update "${{ inputs.update }}" --out "out/${{ inputs.name }}"
+          python3 tools/build_apk.py "${{ inputs.ip }}" --base "$BASE" --update "${{ inputs.update }}" --out "out/${{ inputs.name }}"
           $ANDROID_BUILD_TOOLS/apksigner verify -v "out/${{ inputs.name }}" | head -5
           ls -la out
           unzip -p "out/${{ inputs.name }}" assets/ConquerRes/version.dat; echo
           unzip -p "out/${{ inputs.name }}" assets/ConquerRes/autoupdate/ini/autoupdate.ini
+      - name: Only the address differs
+        if: inputs.mode == 'direct' && !inputs.publish
+        # Proves what a real run would change: build the same client for a second address and compare entry CRCs.
+        # Everything that differs between the two APKs is what the ip input touches.
+        run: |
+          python3 tools/build_apk.py 203.0.113.9 --base "$BASE" --update "203.0.113.9:9547" --out /tmp/other.apk
+          python3 - <<'PY'
+          import zipfile
+          a, b = zipfile.ZipFile("out/${{ inputs.name }}"), zipfile.ZipFile("/tmp/other.apk")
+          ca = {i.filename: i.CRC for i in a.infolist()}
+          cb = {i.filename: i.CRC for i in b.infolist()}
+          print("entries in one but not the other:", sorted(set(ca) ^ set(cb)) or "none")
+          diff = sorted(k for k in ca if k in cb and ca[k] != cb[k])
+          print("entries that differ:", diff)
+          print("host file:", a.read("assets/server_host.txt").decode())
+          PY
+      - name: Upload the APK
+        if: "!inputs.publish"
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.name }}
+          path: out/${{ inputs.name }}
+          retention-days: 14
       - name: Publish
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          case "${{ inputs.ip }}" in
+            127.*|0.0.0.0|localhost) echo "refusing to publish a client pointed at a loopback address"; exit 1;;
+          esac
           gh release create "${{ inputs.tag }}" "out/${{ inputs.name }}" --repo "$GITHUB_REPOSITORY" --title "${{ inputs.name }}" --notes "Client for the private server (server ${{ inputs.ip }}, update check ${{ inputs.update }})."
