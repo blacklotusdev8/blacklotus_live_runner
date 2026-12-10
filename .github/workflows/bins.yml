@@ -357,13 +357,21 @@ jobs:
           if [ "${#ONLY_SLUG}" -gt 60 ]; then
             ONLY_SLUG="multi-$(printf '%s' "${ONLY}" | sha256sum | cut -c1-12)"
           fi
+          # The same configuration token as the push step below, and for the same reason: this marker says which bin
+          # is in flight, so a marker that cannot tell a class subset from the default at one sha is a marker that
+          # will be trusted for the wrong case. Empty bin_env names itself `default`.
+          CFG=$(printf '%s' "${BIN_ENV:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
+          [ -n "$CFG" ] || CFG=default
+          if [ "${#CFG}" -gt 60 ]; then
+            CFG="cfg-$(printf '%s' "${BIN_ENV}" | sha256sum | cut -c1-12)"
+          fi
           CI=/tmp/cibins; rm -rf "$CI"; mkdir -p "$CI/results"
           git -C "$CI" init -q
           git -C "$CI" config user.name ci-runner
           git -C "$CI" config user.email ci-runner@users.noreply.github.com
           CI_URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
           if git -C "$CI" fetch -q "$CI_URL" ci 2>/dev/null; then git -C "$CI" checkout -q -B ci FETCH_HEAD; else git -C "$CI" checkout -q --orphan ci; fi
-          STATUS="results/bins-$SHA-${ONLY_SLUG}.status.txt"
+          STATUS="results/bins-$SHA-${ONLY_SLUG}-${CFG}.status.txt"
           ci_push() {
             git -C "$CI" add -A
             git -C "$CI" commit -qm "$1" || { echo "ci push: nothing to commit for: $1"; return 0; }
@@ -542,6 +550,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           ONLY: ${{ inputs.only }}
+          BIN_ENV: ${{ inputs.bin_env }}
         run: |
           set +e
           mkdir -p /tmp/cipush && cd /tmp/cipush && git init -q
@@ -575,8 +584,19 @@ jobs:
           # other's evidence again (2026-12-10: a pair run's baseline was replaced by the run it was meant to be
           # diffed against, and neither file said which run had written it).
           MODE=built; [ "${CQ2_PREBUILT:-0}" = "1" ] && MODE=prebuilt
-          STAMPED="results/bins-$SHA-${ONLY_SLUG}-run${GITHUB_RUN_ID}-${MODE}.txt"
-          echo "detail file: results/bins-$SHA-${ONLY_SLUG}.txt (latest) and $STAMPED (this run)"
+          # THE CONFIGURATION IS PART OF THE CASE, SO IT IS PART OF THE NAME. A class-subset run
+          # (bin_env=SWEEP_CLASSES=6000) and a default run are different cases at the same sha, and until now they
+          # differed only by run id: the plain "latest" name was last-writer-wins across the two, so a later reader
+          # could diff a subset against a default and call the result a pair (2026-12-10, the InternMonk sweep). An
+          # empty bin_env names itself `default`, which is the case a reader most needs to recognise, because it is
+          # the one the row actually reports.
+          CFG=$(printf '%s' "${BIN_ENV:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
+          [ -n "$CFG" ] || CFG=default
+          if [ "${#CFG}" -gt 60 ]; then
+            CFG="cfg-$(printf '%s' "${BIN_ENV}" | sha256sum | cut -c1-12)"
+          fi
+          STAMPED="results/bins-$SHA-${ONLY_SLUG}-${CFG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          echo "detail file: results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt (latest) and $STAMPED (this run)"
           # The whole file, not a tail. A 143-check bin cut to its last 80 lines loses its head, and a bin prints
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
@@ -592,8 +612,8 @@ jobs:
               if [ "$n" -le 4000 ]; then cat "$f"; else
                 head -2000 "$f"; echo "... $((n-4000)) line(s) dropped, $n in the file ..."; tail -2000 "$f"
               fi
-            done; } > "results/bins-$SHA-${ONLY_SLUG}.txt"
-          cp "results/bins-$SHA-${ONLY_SLUG}.txt" "$STAMPED"
+            done; } > "results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt"
+          cp "results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt" "$STAMPED"
           git add -A; git commit -qm "bins $SHA ${result:-unknown}"
           # Concurrent runs push to this branch: three bins runs were in flight at one sha on 2026-12-10, and a
           # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
@@ -612,3 +632,4 @@ jobs:
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
+
