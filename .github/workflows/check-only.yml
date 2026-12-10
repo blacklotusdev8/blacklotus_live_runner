@@ -320,6 +320,11 @@ jobs:
         working-directory: rust
         run: |
           set +e
+          # The extractor step writes /tmp/names_of.sh and its comment says "kept in one file so the bin step and the lib
+          # step cannot drift apart" - but nothing sourced it here, so a red suite printed "1 failed" and then
+          # `names_of: command not found`, which is a red that cannot name its own failure (run 48499758143 at
+          # e27b19a2a, 2026-12-10). Sourced now, and its absence is loud rather than silent.
+          . /tmp/names_of.sh 2>/dev/null || echo "::error title=name extractor missing::/tmp/names_of.sh was not written by the extractor step, so a failing test cannot be named"
           T0=$(date +%s)
           cargo test --lib > /tmp/libtests.log 2>&1; rc=$?
           T1=$(date +%s)
