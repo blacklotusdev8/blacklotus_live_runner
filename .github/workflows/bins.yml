@@ -302,9 +302,14 @@ jobs:
               echo "::error title=bin this job does not run::only=$want is in scripts/e2e_bins_baseline.txt, the list of e2e bins the bins job does NOT run, so this dispatch would spend 22-29 minutes building and then run nothing. Take it off that list with the fixture it needs, or dispatch a bin that is in scripts/e2e_device_free.txt."
               bad=1
             else
-              near=$(awk -F'|' -v w="$want" 'BEGIN{IGNORECASE=1} $1 ~ w || w ~ $1 {gsub(/^[ \t]+|[ \t]+$/,"",$1); print "    " $1}' scripts/e2e_device_free.txt | head -5)
+              # Closest names with case and -/_ folded away, because that is the mistake: e2e_mobs and
+              # gaucho-e2e-mobs are different bins whose names differ only by that.
+              near=$(awk -F'|' -v w="$want" 'BEGIN{IGNORECASE=1} {n=$1; gsub(/^[ \t]+|[ \t]+$/,"",n); a=tolower(n); b=tolower(w); gsub(/[^a-z0-9]/,"",a); gsub(/[^a-z0-9]/,"",b)} a==b || index(a,b) || index(b,a) {print "    " n}' scripts/e2e_device_free.txt | head -5)
               echo "::error title=no such bin::only=$want matches nothing in scripts/e2e_device_free.txt (format: bin | prepare script | env | args) - add it there or fix the name"
-              [ -n "$near" ] && echo "closest names in the list:" && echo "$near"
+              if [ -n "$near" ]; then
+                echo "closest names in the list:"
+                echo "$near"
+              fi
               bad=1
             fi
           done
