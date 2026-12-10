@@ -24,6 +24,10 @@ on:
         description: "Harness only: extra VAR=value pairs added to every bin's environment line, e.g. SWEEP_CLASSES=2000"
         type: string
         default: ""
+      force_build:
+        description: "Build here even when ci-bins has an asset for this sha. Required by any lane that needs a build measurement: a run that downloaded an asset measures nothing about the build."
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -162,6 +166,10 @@ jobs:
         run: |
           set +e
           SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
+          if [ "${{ inputs.force_build }}" = "true" ]; then
+            echo "force_build: skipping the asset download, so this run measures a build of $SHA"
+            exit 0
+          fi
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
           mkdir -p rust/target/release
           T0=$(date +%s)
@@ -222,6 +230,9 @@ jobs:
           fi
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
+          # Publish-on-build: a run that paid the release build leaves the binaries behind for every later run at this
+          # sha. Without this, the 22.7 minutes buys one run: 6fe7536d was built here on 2026-12-10 and thrown away.
+          [ "${CQ2_PREBUILT:-0}" = "1" ] || echo "CQ2_BUILT_HERE=1" >> "$GITHUB_ENV"
           # The annotator lives in the PRIVATE repo, because this job checks out blacklotus_conquer at inputs.ref and
           # `scripts/` here is that checkout. It was written into the runner repo first and every run since printed
           # "can't open file .../scripts/bins_annotate.py" while still reporting a green bin (2026-12-08). A missing
@@ -269,6 +280,59 @@ jobs:
           done < scripts/e2e_device_free.txt
           echo "bins run $n, failed $FAILED, void $VOIDED"
           echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && [ $VOIDED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+      - name: Publish what this job built (publish-on-build, keep the ten newest)
+        # The build above is worth 22.7 minutes once unless the binaries outlive the job. This packs the executables -
+        # never the target dir, which carries the stale-fingerprint hazard with a gigabyte of blast radius - into
+        # bins-<full sha>.tgz, the same shape build.yml publishes, so a lane cannot tell which workflow made the asset
+        # it downloaded. Without this step a bins run builds and throws the result away: 6fe7536d was built here on
+        # 2026-12-10 and its partner had to pay the same 22.7 minutes again.
+        if: always() && env.CQ2_BUILT_HERE == '1'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +e
+          SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
+          API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
+          UP=https://uploads.github.com/repos/blacklotusdev8/blacklotus_conquer
+          cd rust/target/release || { echo "::error title=no target::rust/target/release is missing - nothing to publish"; exit 1; }
+          ls -1 | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && [ ! -L "$f" ] && echo "$f"; done > /tmp/exes.txt
+          grep -qx gaucho-server /tmp/exes.txt || { echo "::error title=no server::gaucho-server is not among the executables - nothing published"; exit 1; }
+          echo "packing $(wc -l < /tmp/exes.txt) executables for $SHA"
+          tar czf /tmp/"$NAME" -T /tmp/exes.txt || { echo "::error title=pack::tar failed for $NAME"; exit 1; }
+          RID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/tags/ci-bins" | jq -r '.id // empty')
+          if [ -z "$RID" ]; then
+            RID=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -d '{"tag_name":"ci-bins","name":"ci-bins","body":"Release builds of gaucho-server and the e2e bins, one asset per sha."}' \
+              "$API/releases" | jq -r '.id // empty')
+          fi
+          case "$RID" in ''|*[!0-9]*) echo "::error title=bad release id::ci-bins lookup returned '$RID', not a numeric id"; exit 1;; esac
+          # Exact name, every page: ci-bins held 127 assets on 2026-12-09 and a page-1-only listing missed a real one.
+          HAVE=""
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            body=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100&page=$page")
+            HAVE=$(printf '%s' "$body" | jq -r --arg n "$NAME" '.[]? | select(.name==$n) | .id' | head -1)
+            [ -n "$HAVE" ] && break
+            cnt=$(printf '%s' "$body" | jq -r 'if type=="array" then length else 0 end')
+            [ "${cnt:-0}" -ge 100 ] || break
+          done
+          if [ -n "$HAVE" ]; then
+            echo "asset $NAME already exists (id $HAVE) - not replacing it"
+          else
+            R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
+              --data-binary @/tmp/"$NAME" "$UP/releases/$RID/assets?name=$NAME")
+            echo "$R" | jq -r '"uploaded \(.name // "?") \(.size // "?") bytes, state \(.state // .message // "?")"'
+          fi
+          # Retention: the ten newest shas, and every deletion prints. A delete that reports nothing is how an asset a
+          # lane still needs disappears. Only the names this publish path writes are eligible: bins-<40 hex>.tgz.
+          KEEP=10
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
+            | jq -r --argjson k $KEEP '[.[]? | select(.name | test("^bins-[0-9a-f]{40}\\.tgz$"))] | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
+          while read -r id name size; do
+            [ -z "$id" ] && continue
+            case "$id" in ''|*[!0-9]*) echo "skipping prune of '$name': '$id' is not a numeric asset id"; continue;; esac
+            curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$id"
+            echo "pruned $name ($size bytes)"
+          done < /tmp/old.txt
       - name: Push the detail to the private repo (branch ci)
         if: always()
         env:
