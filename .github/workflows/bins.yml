@@ -250,6 +250,7 @@ jobs:
           CQ2_WEB_PORT: "0"
           SERVER_SEED: ${{ inputs.server_seed }}
           BIN_ENV: ${{ inputs.bin_env }}
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set +e
           # Harness-only switches. GAUCHO_RNG_SEED is read by the server at boot and unset is the live path, so this
@@ -262,6 +263,39 @@ jobs:
           if [ -n "${BIN_ENV:-}" ]; then echo "bin env: $BIN_ENV"; fi
           SHA=$(git rev-parse HEAD); echo "sha=$SHA" >> "$GITHUB_ENV"
           OUT=/tmp/bins; mkdir -p $OUT
+          # Publish each bin's result as that bin finishes, not with the rest at the end (2026-12-10). Per-bin detail
+          # used to appear only in the last step, so a dispatch 46 minutes inside this step gave a lane nothing to
+          # read: no file on `ci`, and the job log answers BlobNotFound until the job completes, so a slow bin and a
+          # hung one looked the same. Now the bin that just finished is on `ci` within seconds of finishing, and the
+          # status file names the last bin to finish, so the bin in flight is the one with no file and a stale clock.
+          # One push per bin: a full sweep is ~84 small commits on ci, which is the price of a run that can say where
+          # it is. The end-of-run step still writes the aggregate file lanes already read, so nothing changes for them.
+          ONLY_SLUG=$(printf '%s' "${ONLY:-}" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
+          [ -n "$ONLY_SLUG" ] || ONLY_SLUG=all
+          CI=/tmp/cibins; rm -rf "$CI"; mkdir -p "$CI/results"
+          git -C "$CI" init -q
+          git -C "$CI" config user.name ci-runner
+          git -C "$CI" config user.email ci-runner@users.noreply.github.com
+          CI_URL="https://x-access-token:${GH_TOKEN}@github.com/blacklotusdev8/blacklotus_conquer.git"
+          if git -C "$CI" fetch -q "$CI_URL" ci 2>/dev/null; then git -C "$CI" checkout -q -B ci FETCH_HEAD; else git -C "$CI" checkout -q --orphan ci; fi
+          STATUS="results/bins-${sha:-unknown}-${ONLY_SLUG}.status.txt"
+          ci_push() {
+            git -C "$CI" add -A
+            git -C "$CI" commit -qm "$1" || { echo "ci push: nothing to commit for: $1"; return 0; }
+            for attempt in 1 2 3; do
+              if git -C "$CI" push -q "$CI_URL" HEAD:ci 2>/tmp/cibins.err; then
+                echo "ci push ok (attempt $attempt): $1"; return 0
+              fi
+              sed "s/${GH_TOKEN}/***/g" /tmp/cibins.err | tail -2
+              git -C "$CI" fetch -q "$CI_URL" ci && git -C "$CI" rebase -q FETCH_HEAD || { echo "ci push: could not rebase, giving up on: $1"; return 1; }
+              sleep 3
+            done
+            return 1
+          }
+          { echo "sha ${sha:-unknown} dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
+            echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
+          } > "$CI/$STATUS"
+          ci_push "bins ${sha:-unknown} ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
             echo "BUILD skipped: using the prebuilt asset for this sha"; B=0
           else
@@ -314,6 +348,12 @@ jobs:
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
+            { echo "sha ${sha:-unknown} bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
+              echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
+              cat "$OUT/$bin.txt"
+            } > "$CI/results/bins-${sha:-unknown}-${bin}.txt"
+            echo "$bin exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
+            ci_push "bins ${sha:-unknown} ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 0 ] || FAILED=$((FAILED+1))
             [ $av = 3 ] && VOIDED=$((VOIDED+1))
           done < scripts/e2e_device_free.txt
