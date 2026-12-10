@@ -134,6 +134,33 @@ jobs:
           fi
           echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
+      - name: Bin unit tests - the ones cargo test --lib cannot see
+        # A `#[cfg(test)] mod tests` inside a bin target belongs to that bin, not the lib, so the lib step below
+        # never runs it: it is type-checked by cargo check --all-targets and executed nowhere, occupying a row and
+        # proving nothing. Scoped to the one bin under work, because a pre-existing red in another bin's tests is
+        # not this tree's fault and must not block a landing. Guarded on the file: a ref older than the bin skips
+        # it, and a green from such a ref never covered those tests - do not read it as if it had. It runs whether
+        # or not the classifier skips the lib suite, because a docs-only skip says nothing about a bin's tests.
+        working-directory: rust
+        run: |
+          set +e
+          if [ ! -f src/bin/gaucho-e2e-silent-sweep.rs ]; then
+            echo "bin tests: rust/src/bin/gaucho-e2e-silent-sweep.rs is not in this tree - no bin tests to run"
+            echo "bintests=SKIP" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          T0=$(date +%s)
+          cargo test --bin gaucho-e2e-silent-sweep > /tmp/bintests.log 2>&1; rc=$?
+          echo "bin tests seconds: $(( $(date +%s) - T0 )) (exit $rc)"
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/bintests.log > /tmp/bintests.plain
+          grep -h 'test result' /tmp/bintests.plain | sed 's/finished in.*//'
+          if [ $rc -ne 0 ]; then
+            echo "----- failing bin tests (names only, no source) -----"
+            awk '/^failures:$/{f=1;next} f&&/^    [A-Za-z0-9_:<>]+$/{print} f&&/^$/{f=0}' /tmp/bintests.plain | sort -u | head -20
+            echo "----- end failing bin tests -----"
+          fi
+          echo "bintests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
+          exit 0
       - name: Classify the change - does this commit need the lib suite
         id: classify
         # The lib suite is the long half of the gate, four minutes warm, and a docs-only commit paid it while main moved
@@ -196,16 +223,19 @@ jobs:
       - name: Verdict
         if: always()
         run: |
-          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run}"
+          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} bin-tests=${bintests:-not run}"
           {
             echo "### check-only ${sha:-unknown}"
             echo ""
             echo "- check: ${check:-FAIL}"
             echo "- lib tests: ${libtests:-not run}"
+            echo "- bin tests: ${bintests:-not run}"
             echo "- trigger: ${{ github.event_name }}"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ]; then
+          # bin-tests SKIP means the bin is not in this tree, which is a pass; anything else that is not PASS fails.
+          BT="${bintests:-PASS}"; [ "$BT" = SKIP ] && BT=PASS
+          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ] || [ "$BT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
-            echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - this tree does not compile or its lib tests fail"
+            echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - this tree does not compile, or its lib tests fail, or its bin tests fail"
             exit 1
           fi
