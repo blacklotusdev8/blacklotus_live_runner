@@ -707,6 +707,13 @@ jobs:
             echo "::warning title=c3res::the serve root did not build, the stand-in will forward to the real CDN"
           fi
       - name: Ensure the ZFCategroy index is on the box (every lane, not only the stand-in ones)
+        # Read the two index numbers in status.json by what they are, not by their names. zfc_index, zfc_category and
+        # zfc_pushed_files are a BOOT SNAPSHOT: what this step (or, with the push off, the lane boot's own verify)
+        # found at one moment before the client started, and "missing" is their normal value when the tree arrives
+        # afterwards. The LIVE answer to "is the index on the device now" is zfc_files, which the relay probes on every
+        # heartbeat. Publishing both without saying which is which cost a window on 2026-12-10: lane 5 run 48544203843
+        # read zfc_index missing while zfc_files was 7, and the index was chased as the cause of a stalled boot that
+        # had the index all along (lane 22 read the same trio and rendered).
         # The lane boot pushes /tmp/c3res-root/.zfc into the client's data dir before launching it. That tree is
         # produced by the serve-root build above, which only runs when update_ini is on - so a lane with the stand-in
         # off booted a client with no pak index, logged "Can't open index file" and could not install a pak it
@@ -744,6 +751,13 @@ jobs:
             echo "::error title=index::the ZFCategroy tree on the box is missing pak_index.dat and/or ResCategroy.xml ($NF file(s): $ZFCL) - the client cannot install a pak from it"
             exit 1
           fi
+      - name: Say what a skipped index step means
+        # The step above runs only when update_ini is off, so on a stand-in lane nothing about the index is printed at
+        # all and the first place it appears is status.json, where zfc_index reads missing by design. That silence has
+        # been read as a fault twice. One line, always printed on the lanes that skip it, naming which number is live.
+        if: ${{ inputs.update_ini }}
+        run: |
+          echo "::notice title=index::ZFCategroy step skipped (update_ini on). zfc_index in status.json will read missing by design - it is a boot snapshot taken before the tree arrives. The live answer is zfc_files, probed every heartbeat, which must reach 7 by the time the client logs in. A boot that stops making requests is named by the relay's STALL line, not by this field."
       - name: Start the update-host stand-in
         # Only when update_ini is on, and not the packet proxy above: that one sniffs the game port, this one answers
         # the update host on HTTP. Its allowlist is the safeguard, and no snapshot of the client is taken.
