@@ -230,6 +230,20 @@ jobs:
         # (FireTaoist is 14002), change_class refused it, the reply was discarded, and every measurement in that run
         # described the generic engine. The rule is in docs/LIVE.md; this is the part a machine can check.
         run: python3 scripts/guard_gm_class.py
+      - name: Guard - every e2e bin is run or named as not run
+        # Static, seconds, and it runs before any bin. scripts/e2e_device_free.txt is a list of names, and a list of
+        # names is a statement about the names: a bin added to the tree and not to the table was run nowhere, with
+        # nothing in any log to say so. The guard discovers the set from the tree - both naming generations, `e2e_*`
+        # and `gaucho-e2e-*` - and fails by name on any bin that is in neither the run table nor the not-run baseline.
+        # It lives in the private repo because the tree does. A missing guard stops the run: an absent check and a
+        # passing check must not look the same, so a ref older than the guard is told to rebase rather than skipped.
+        run: |
+          set +e
+          if [ ! -f scripts/guard_bins_discovery.py ]; then
+            echo "::error title=no discovery guard::scripts/guard_bins_discovery.py is not in this checkout (ref ${{ inputs.ref }}), so the e2e set cannot be discovered and no run at this ref can say which bins it covered. Rebase onto a main that carries the guard."
+            exit 1
+          fi
+          python3 scripts/guard_bins_discovery.py || exit 1
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}

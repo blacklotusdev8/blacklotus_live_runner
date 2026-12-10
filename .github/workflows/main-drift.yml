@@ -16,9 +16,14 @@ on:
         description: "Proof switch: pretend this sha was the last gated one, so the guard can be watched failing"
         type: string
         default: ""
+      proof_head:
+        description: "Proof switch: treat this sha as main's head, so the repair dispatch can be watched on a head that has no gate yet. Never set this on a real fire - it does not change main, it only changes what the guard reads."
+        type: string
+        default: ""
 permissions:
+  # actions: write, because the guard's repair is a dispatch: when it finds drift it gates main's head itself.
   contents: read
-  actions: read
+  actions: write
 jobs:
   drift:
     runs-on: ubuntu-latest
@@ -37,6 +42,10 @@ jobs:
           PRIV=blacklotusdev8/blacklotus_conquer
           MAIN=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/commits/main" | jq -r '.sha // empty')
           echo "private main: ${MAIN:-unknown}"
+          if [ -n "${{ inputs.proof_head }}" ]; then
+            MAIN="${{ inputs.proof_head }}"
+            echo "proof_head set: reading $MAIN as main's head for this run only (main itself is untouched)"
+          fi
           if [ -z "$MAIN" ]; then
             echo "::error title=drift check blind::could not read the private repo's main - this is not a pass"
             exit 1
@@ -70,4 +79,30 @@ jobs:
           printf '%s' "$CMP" | jq -r '.commits[]? | "  \(.sha[0:8]) \(.commit.author.name) \(.commit.message | split("\n")[0])"'
           N=$(printf '%s' "$CMP" | jq -r '.commits | length // 0')
           echo "::error title=main moved without a gate::main is $MAIN; the last gated sha is $GATED; $N commit(s) between them were pushed without a green check-only at their own sha - see the list above"
+
+          # The repair, not just the report. A red light nobody acts on leaves main ungated until a person notices, and
+          # the whole reason this guard exists is that a person noticing is what failed on 2026-12-10. So on drift the
+          # guard dispatches check-only at main's own head: within one fire, the head that arrived ungated is gated,
+          # and if it is red that run is red in the same place as every other gate.
+          #
+          # It never reverts and never moves main: auto-reverting published history is a worse failure than drift.
+          # And it dispatches once per head, not once per fire: if any check-only run already exists for this sha - green,
+          # red, still queued - the guard says so and dispatches nothing, so a head that is red does not stack a new run
+          # every fifteen minutes, and a green one needs no dispatch at all because the next fire finds main IS gated.
+          EXISTING=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?per_page=50" \
+            | jq -r --arg sha "$MAIN" '[.workflow_runs[] | select((.display_title // "") | contains($sha))] | (.[0] // {}) | "\(.id // "") \(.status // "") \(.conclusion // "")"')
+          EX_ID=$(printf '%s' "$EXISTING" | cut -d' ' -f1)
+          if [ -n "$EX_ID" ]; then
+            echo "gate already requested for $MAIN: check-only run $EX_ID $(printf '%s' "$EXISTING" | cut -d' ' -f2-) - not dispatching another"
+          else
+            D=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/dispatches" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"$MAIN\",\"lib_tests\":true,\"note\":\"main-drift guard: this head reached main without a gate, so the guard is gating it\"}}" \
+              -w '%{http_code}' -o /dev/null)
+            echo "dispatched check-only at $MAIN (http $D)"
+            if [ "$D" != "204" ]; then
+              echo "::error title=drift gate not dispatched::check-only dispatch at $MAIN answered http $D - the head is still ungated and this guard could not repair it"
+            fi
+          fi
           exit 1
