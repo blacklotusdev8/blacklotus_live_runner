@@ -372,6 +372,30 @@ jobs:
           fi
           echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
+      - name: Integration suite (rust/tests) - MEASUREMENT ONLY
+        id: integration-tests
+        # Added on a throwaway branch on 2026-12-10 to time the suite this gate does not run: every test under rust/tests/
+        # is invisible to `cargo test --lib` above, which is how two doc names that were not cargo targets reached main
+        # while this gate was green. This step measures and reports; it does not fail the run, because a figure is the
+        # question being asked, not a verdict.
+        if: ${{ (inputs.lib_tests || github.event_name == 'schedule') && steps.classify.outputs.docs_only != 'true' }}
+        working-directory: rust
+        run: |
+          set +e
+          . /tmp/names_of.sh 2>/dev/null || echo "::warning title=name extractor missing::/tmp/names_of.sh was not written, so a failing test cannot be named"
+          T0=$(date +%s)
+          CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 cargo test --tests > /tmp/integration.log 2>&1; rc=$?
+          T1=$(date +%s)
+          echo "integration test seconds: $((T1-T0)) (exit $rc)"
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/integration.log > /tmp/integration.plain
+          echo "integration suites reported: $(grep -c 'test result' /tmp/integration.plain)"
+          grep -h 'test result' /tmp/integration.plain | awk '{p+=$4; f+=$6} END {print "integration totals: " p " passed, " f " failed"}'
+          if [ $rc -ne 0 ]; then
+            echo "----- failing tests (names only, no source) -----"
+            names_of /tmp/integration.plain | head -20
+            echo "----- end failing tests -----"
+          fi
+          exit 0
       - name: Verdict
         id: verdict
         if: always()
