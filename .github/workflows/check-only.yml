@@ -134,9 +134,41 @@ jobs:
           fi
           echo "check=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
+      - name: Classify the change - does this commit need the lib suite
+        id: classify
+        # The lib suite is the long half of the gate, four minutes warm, and a docs-only commit paid it while main moved
+        # underneath: one docs repair on 2026-12-10 cost five gate runs for that reason alone. The decision is made from
+        # the paths, by a script that self-tests, and it prints which way it went - a skip that cannot be seen in the log
+        # is the same fault as a gate that cannot name its sha.
+        run: |
+          set -u
+          if [ -f scripts/classify_change.py ]; then
+            python3 scripts/classify_change.py --self-test
+            git fetch -q origin main 2>/dev/null || true
+            base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD^ 2>/dev/null || echo "")
+            if [ -n "$base" ]; then
+              echo "changed paths against $base:"
+              git diff --name-only "$base"..HEAD | sed 's/^/  /'
+              out=$(git diff --name-only "$base"..HEAD | python3 scripts/classify_change.py -)
+            else
+              out="docs_only=false"
+            fi
+          else
+            echo "scripts/classify_change.py is not in this tree - the lib suite runs, because a classifier that is not there cannot say a commit is docs-only"
+            out="docs_only=false"
+          fi
+          echo "$out"
+          only=$(echo "$out" | sed -n 's/^docs_only=//p')
+          echo "docs_only=$only" >> "$GITHUB_OUTPUT"
+          if [ "$only" = "true" ]; then
+            echo "lib suite: SKIPPED BY NAME - every changed path is documentation (.md or under docs/). cargo check, the arms guard, the /class guard and the doc-marker check all still ran."
+          else
+            echo "lib suite: RUNS IN FULL - the change touches at least one path that is not documentation."
+          fi
       - name: Lib unit tests
-        # A scheduled run has no inputs, so it asks for the tests the way a dispatch does by default.
-        if: ${{ inputs.lib_tests || github.event_name == 'schedule' }}
+        # A scheduled run has no inputs, so it asks for the tests the way a dispatch does by default. A docs-only change
+        # skips it, and the step above says so by name.
+        if: ${{ (inputs.lib_tests || github.event_name == 'schedule') && steps.classify.outputs.docs_only != 'true' }}
         working-directory: rust
         run: |
           set +e
