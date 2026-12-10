@@ -250,8 +250,8 @@ jobs:
           # number and the code live in scripts/prune_ci_bins.sh, the same one bins.yml runs on every publish - one
           # policy, so the two workflows cannot disagree about what to keep.
           if [ "${{ inputs.prune }}" = "true" ]; then
-            if [ -f scripts/prune_ci_bins.sh ]; then
-              RID="$RID" sh scripts/prune_ci_bins.sh 10
+            if [ -f "$GITHUB_WORKSPACE/scripts/prune_ci_bins.sh" ]; then
+              RID="$RID" sh "$GITHUB_WORKSPACE/scripts/prune_ci_bins.sh" 10
             else
               echo "::error title=no pruner::scripts/prune_ci_bins.sh is missing from this checkout - nothing was pruned"
             fi

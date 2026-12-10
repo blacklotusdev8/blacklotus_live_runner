@@ -325,8 +325,8 @@ jobs:
           # Retention: one policy, one place. scripts/prune_ci_bins.sh keeps the ten newest and prints every deletion;
           # build.yml calls the same script, because two pruners with two numbers is how an asset a lane still needs
           # disappears. The script lives in the private repo, which is what this job has checked out.
-          if [ -f scripts/prune_ci_bins.sh ]; then
-            RID="$RID" sh scripts/prune_ci_bins.sh 10
+          if [ -f "$GITHUB_WORKSPACE/scripts/prune_ci_bins.sh" ]; then
+            RID="$RID" sh "$GITHUB_WORKSPACE/scripts/prune_ci_bins.sh" 10
           else
             echo "::error title=no pruner::scripts/prune_ci_bins.sh is missing from this checkout - ci-bins was not pruned, and nothing here is deleting assets by hand"
           fi
