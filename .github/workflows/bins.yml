@@ -128,9 +128,18 @@ jobs:
             exit 1
           fi
           # A bin's own `#[cfg(test)] mod tests` is not part of the lib target, so `cargo test --lib` above never
-          # runs it: five tests added to the silent sweep would have been decoration. Scoped to that one bin on
-          # purpose - a pre-existing red in another bin's tests is not this tree's fault and must not block a
-          # landing. Guarded on the file, because refs older than the bin do not carry it.
+          # runs it: five tests added to the silent sweep would have been decoration - type-checked by
+          # `cargo check --all-targets`, executed nowhere, occupying a row and proving nothing.
+          #
+          # Scoped to that one bin on purpose - a pre-existing red in another bin's tests is not this tree's fault
+          # and must not block a landing. It runs on every bins dispatch for every lane, which is intended: the gap
+          # is the same for every bin with tests, and if it goes red on a bin that is not the subject of the
+          # dispatch, that is a real pre-existing red and it goes to main rather than getting scoped around.
+          #
+          # Guarded on the file because refs older than the bin do not carry it. The consequence is worth stating:
+          # a green from a ref older than this bin never covered its tests, and nobody should read it as if it had -
+          # the same shape as a green on an old sha describing the tree it was gated against rather than the tree
+          # that would land.
           if [ -f src/bin/gaucho-e2e-silent-sweep.rs ]; then
             T2=$(date +%s)
             cargo test --bin gaucho-e2e-silent-sweep > /tmp/gatebin.log 2>&1; rc3=$?
