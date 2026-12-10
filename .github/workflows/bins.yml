@@ -322,17 +322,14 @@ jobs:
               --data-binary @/tmp/"$NAME" "$UP/releases/$RID/assets?name=$NAME")
             echo "$R" | jq -r '"uploaded \(.name // "?") \(.size // "?") bytes, state \(.state // .message // "?")"'
           fi
-          # Retention: the ten newest shas, and every deletion prints. A delete that reports nothing is how an asset a
-          # lane still needs disappears. Only the names this publish path writes are eligible: bins-<40 hex>.tgz.
-          KEEP=10
-          curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-            | jq -r --argjson k $KEEP '[.[]? | select(.name | test("^bins-[0-9a-f]{40}\\.tgz$"))] | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
-          while read -r id name size; do
-            [ -z "$id" ] && continue
-            case "$id" in ''|*[!0-9]*) echo "skipping prune of '$name': '$id' is not a numeric asset id"; continue;; esac
-            curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$id"
-            echo "pruned $name ($size bytes)"
-          done < /tmp/old.txt
+          # Retention: one policy, one place. scripts/prune_ci_bins.sh keeps the ten newest and prints every deletion;
+          # build.yml calls the same script, because two pruners with two numbers is how an asset a lane still needs
+          # disappears. The script lives in the private repo, which is what this job has checked out.
+          if [ -f scripts/prune_ci_bins.sh ]; then
+            RID="$RID" sh scripts/prune_ci_bins.sh 10
+          else
+            echo "::error title=no pruner::scripts/prune_ci_bins.sh is missing from this checkout - ci-bins was not pruned, and nothing here is deleting assets by hand"
+          fi
       - name: Push the detail to the private repo (branch ci)
         if: always()
         env:

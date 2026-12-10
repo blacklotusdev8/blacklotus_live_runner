@@ -246,18 +246,15 @@ jobs:
           R=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/gzip" \
             --data-binary @/tmp/"$name" "$UP/releases/$RID/assets?name=$name")
           echo "$R" | jq -r '"uploaded \(.name // "?") \(.size // "?") bytes, state \(.state // .message // "?")"'
-          # retention, only when asked: every sha adds an asset, so the release grows one archive per build
+          # Retention, only when asked: every sha adds an asset, so the release grows one archive per build. The
+          # number and the code live in scripts/prune_ci_bins.sh, the same one bins.yml runs on every publish - one
+          # policy, so the two workflows cannot disagree about what to keep.
           if [ "${{ inputs.prune }}" = "true" ]; then
-            KEEP=8
-            curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/releases/$RID/assets?per_page=100" \
-              | jq -r --argjson k $KEEP '. | sort_by(.created_at) | reverse | .[$k:] | .[] | "\(.id) \(.name) \(.size)"' > /tmp/old.txt
-            while read -r id name size; do
-              [ -z "$id" ] && continue
-              # a DELETE, so the id is checked to be digits before it is used
-              case "$id" in ''|*[!0-9]*) echo "skipping prune of '$name': '$id' is not a numeric asset id"; continue;; esac
-              curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$API/releases/assets/$id"
-              echo "pruned $name ($size bytes)"
-            done < /tmp/old.txt
+            if [ -f scripts/prune_ci_bins.sh ]; then
+              RID="$RID" sh scripts/prune_ci_bins.sh 10
+            else
+              echo "::error title=no pruner::scripts/prune_ci_bins.sh is missing from this checkout - nothing was pruned"
+            fi
           fi
       - name: Download it back, the way a lane will, and time it
         if: steps.have.outputs.skip != '1'
