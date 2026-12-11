@@ -652,10 +652,12 @@ jobs:
             # `[E2E...] N passed, M failed, K skipped - X of Y declared arms reported` - and only falls back to anchored
             # check lines when a bin prints no tally, which is most of the 217 that have not converted yet. An anchored
             # line is `[E2E...] PASS ` with a space after the word, so PASSIVE, SKIP-PASSIVE, BYPASS and FAILED cannot
-            # match. Do not fix this by adding words to the pattern: that only moves which prose counts.
-            p=$(grep -cE '^\[E2E[A-Z-]*\] PASS( |$)' "$OUT/$slug.txt" || true)
-            f=$(grep -cE '^\[E2E[A-Z-]*\] FAIL( |$)' "$OUT/$slug.txt" || true)
-            TALLY=$(grep -oE '^\[E2E[A-Z-]*\] [0-9]+ passed, [0-9]+ failed' "$OUT/$slug.txt" | tail -1 || true)
+            # match. The tag class allows digits and underscores because real tags carry them: e2e_taoist_fine_rain
+            # prints `[E2E-TF1] PASS ...`, and a pattern of [A-Z-] would have called that bin unreadable. Do not fix a
+            # bin's shape by adding words to this pattern: that only moves which prose counts.
+            p=$(grep -cE '^\[E2E[A-Z0-9_-]*\] PASS( |$)' "$OUT/$slug.txt" || true)
+            f=$(grep -cE '^\[E2E[A-Z0-9_-]*\] FAIL( |$)' "$OUT/$slug.txt" || true)
+            TALLY=$(grep -oE '^\[E2E[A-Z0-9_-]*\] [0-9]+ passed, [0-9]+ failed' "$OUT/$slug.txt" | tail -1 || true)
             if [ -n "$TALLY" ]; then
               ARMS=$(printf '%s\n' "$TALLY" | sed -E 's/.*\] ([0-9]+) passed, ([0-9]+) failed/\1 \2/' | awk '{print $1+$2}')
               ARMS_FROM="the bin's tally \"$TALLY\""
