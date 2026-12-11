@@ -1,0 +1,26 @@
+px 540 950
+sleep 5
+shot 61_sheet
+px 540 509
+sleep 4
+shot 62_list
+px 540 1556
+sleep 4
+shot 63_picked
+px 774 1226
+sleep 2
+adb input keyevent 123
+sleep 1
+adb input keyevent 67
+adb input keyevent 67
+adb input text 3
+sleep 1
+adb input keyevent 4
+sleep 3
+shot 64_range
+px 540 1863
+sleep 3
+px 540 1757
+sleep 14
+shot 65_editor
+status
