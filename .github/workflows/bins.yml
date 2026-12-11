@@ -21,6 +21,13 @@ name: bins
 #   `contains` takes the full 40-char sha of a commit that is an ANCESTOR of the tree, and a cherry-pick
 #          has a different sha from the commit it copies - name the sha main carries, not the one the
 #          branch was written at.
+#
+# AND A DISPATCHER'S OWN ANCESTRY CHECK IS A BLOCKER, NOT A NOTE (2026-12-11). Before sending a dispatch, resolve every
+# sha it will name and confirm it is an ancestor of the target in the SAME call as the POST. A sha that does not resolve
+# yet is a stop: on 2026-12-11 a dispatch went out naming a branch that had not been pushed, because the POST returned
+# 204 and 204 is transport, not permission. The run had to be cancelled. The guard inside the job would have refused it
+# a minute later, and the only cost was a wasted dispatch - but the failure mode is a run that measures a tree nobody
+# chose, which is what the guard exists to prevent.
 on:
   # Callable, so bins-batch.yml can run a list of requests through a matrix with max-parallel instead of
   # every lane firing its own dispatch into a free-for-all. A caller passes the same inputs a dispatch does.
