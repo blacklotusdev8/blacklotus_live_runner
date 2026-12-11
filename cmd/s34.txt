@@ -1,0 +1,13 @@
+adb nohup screenrecord --time-limit 26 --bit-rate 16000000 --size 1080x1920 /sdcard/home.mp4 >/dev/null 2>&1 &
+sleep 2
+adb am force-stop com.lotus.athaar
+sleep 1
+adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+sleep 7
+swipe 540 1500 540 900 700
+sleep 3
+swipe 540 900 540 1500 500
+sleep 3
+swipe 540 1500 540 1100 600
+sleep 12
+pull /sdcard/home.mp4
