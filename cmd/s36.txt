@@ -1,0 +1,14 @@
+install /home/runner/work/blacklotus_live_runner/blacklotus_live_runner/apk/app.apk
+sleep 6
+adb pm list packages com.lotus.athaar
+adb wm size 1080x1920
+adb wm density 420
+sleep 4
+adb am force-stop com.lotus.athaar
+sleep 1
+adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+sleep 12
+status
+shot 60_launch
+adb getprop | grep -iE "audio.primary|audio.platform|ro.audio" 
+adb dumpsys audio | head -12
