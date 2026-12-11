@@ -511,11 +511,11 @@ jobs:
             p=$(grep -c "PASS" "$OUT/$slug.txt"); f=$(grep -c "FAIL" "$OUT/$slug.txt")
             # ARMS, NOT PRINTED LINES. A bin that prints ten green lines of which four measured nothing reads as ten arms
             # in the header, and that is the shape that fooled three readers tonight (2026-12-11, the 12380 row). The bin
-            # says which of its arms could not be scored with a VACUOUS line, and says why in an INVALID line when the
+            # says which of its arms could not be scored with a VACUOUS line, and says why in an UNMEASURED line when the
             # cause was a fixture it could not establish - that reason is lifted into the header so the gate reads it
             # without opening the log. The old pass-lines/fail-lines fields stay: readers that parse them still work.
             u=$(grep -c '^\[E2E\] VACUOUS' "$OUT/$slug.txt" || true)
-            why=$(grep -m1 '^\[E2E\] INVALID ' "$OUT/$slug.txt" | sed 's/^\[E2E\] INVALID //' | cut -c1-400 || true)
+            why=$(grep -m1 '^\[E2E\] UNMEASURED ' "$OUT/$slug.txt" | sed 's/^\[E2E\] UNMEASURED //' | cut -c1-400 || true)
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             # EXIT 3 IS "MEASURED NOTHING", AND IT IS NEITHER OK NOR FAIL. scripts/e2e_local.sh and Arms::finish exit 3
