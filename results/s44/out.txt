@@ -1,0 +1,23 @@
+> px 490 1726
+> sleep 3
+> px 212 1712
+> sleep 2
+> shot 74_seg11
+saved 74_seg11.png
+> px 87 1125
+> sleep 2
+> px 1001 454
+> sleep 2
+> px 200 1492
+> sleep 2
+> adb nohup screenrecord --time-limit 20 --bit-rate 8000000 --size 1080x1920 /sdcard/wk4.mp4 >/dev/null 2>&1 &
+> sleep 2
+> px 543 1295
+> sleep 13
+> shot 75_play
+saved 75_play.png
+> sleep 6
+> adb ls -l /sdcard/wk4.mp4
+-rw-rw---- 1 u0_a186 media_rw 2692066 2026-12-11 11:18 /sdcard/wk4.mp4
+> pull /sdcard/wk4.mp4
+/sdcard/wk4.mp4: 1 file pulled, 0 skipped. 111.0 MB/s (2692066 bytes in 0.023s)
