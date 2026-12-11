@@ -60,7 +60,7 @@ on:
         type: boolean
         default: false
       contains:
-        description: "Optional: space-separated full shas of the fixes this run claims to measure. For each, the run answers `git merge-base --is-ancestor <sha> HEAD` after checkout and prints [ANCESTRY] in-tree yes|no into the log, the status file and the run summary - so a run that measured a tree without the fix says so itself instead of reading as a failed fix."
+        description: "Optional: space-separated full shas of the fixes this run claims to measure. For each, the run asks the API whether the commit is an ancestor of the tree it checked out (the checkout is shallow, so git cannot answer) and prints [ANCESTRY] in-tree yes|NO into the log and the run summary - so a run that measured a tree without the fix says so itself instead of reading as a failed fix. A named commit that is not in the tree STOPS the run before any bin."
         type: string
         default: ""
 permissions:
@@ -463,7 +463,7 @@ jobs:
           # verdict about older code, and a green from that run is worse than no run at all: it is the number somebody
           # cites as "the fix works". So it stops before any bin runs.
           if [ -n "$MISSING" ]; then
-            echo "::error title=fix not in this tree::this dispatch named$MISSING as the fix it measures, and the tree at $SHA does not contain it. No bin was run: a verdict from this tree would be about older code. Check the branch's fork point with git merge-base --is-ancestor, then dispatch at a sha that carries the fix."
+            echo "::error title=fix not in this tree::this dispatch named$MISSING as the fix it measures, and the tree at $SHA does not contain it. No bin was run: a verdict from this tree would be about older code. Check the branch's fork point with git merge-base --is-ancestor in a FULL clone (not this shallow checkout), then dispatch at a sha that carries the fix - and remember a cherry-pick has a different sha from the commit it copies."
             exit 1
           fi
 
