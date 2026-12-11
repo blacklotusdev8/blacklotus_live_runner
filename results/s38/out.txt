@@ -1,0 +1,10 @@
+> adb wm size
+Physical size: 320x640
+Override size: 1080x1920
+> adb wm density
+Physical density: 160
+Override density: 420
+> adb shell settings get system font_scale
+/system/bin/sh: shell: inaccessible or not found
+> shot 66_now
+saved 66_now.png
