@@ -1,0 +1,7 @@
+> px 876 80
+> sleep 6
+> shot 76_exp_a
+saved 76_exp_a.png
+> sleep 18
+> shot 77_exp_b
+saved 77_exp_b.png
