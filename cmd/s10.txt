@@ -1,0 +1,11 @@
+px 537 1457
+sleep 3
+px 784 1234
+sleep 3
+adb input keyevent 67
+sleep 1
+adb input text 3
+sleep 2
+adb input keyevent 4
+sleep 2
+shot 08_range
