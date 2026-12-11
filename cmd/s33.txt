@@ -1,0 +1,13 @@
+adb nohup screenrecord --time-limit 170 --bit-rate 8000000 --size 1080x1920 /sdcard/export2.mp4 >/dev/null 2>&1 &
+sleep 3
+px 905 78
+sleep 40
+shot 48_exp_a
+sleep 45
+shot 49_exp_b
+sleep 45
+shot 50_exp_c
+sleep 45
+shot 51_exp_d
+pull /sdcard/export2.mp4
+adb logcat -d -t 400 | grep -iE "Media3|Transformer|Export|muxer|error|Exception" | tail -20
