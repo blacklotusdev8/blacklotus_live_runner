@@ -846,7 +846,7 @@ jobs:
           disk-size: 8192M
           target: google_apis
           disable-animations: true
-          emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }}  -noaudio -no-boot-anim -camera-back none ${{ inputs.emulator_props }}
+          emulator-options: -no-metrics -no-window -no-snapshot -gpu ${{ inputs.gpu || 'guest' }} -no-boot-anim -camera-back none ${{ inputs.emulator_props }}
           emulator-boot-timeout: ${{ inputs.emulator_boot_timeout != '' && inputs.emulator_boot_timeout || 600 }}
           script: bash scripts/ci_run_game.sh
       - name: Publish the packet trace to the private repo
