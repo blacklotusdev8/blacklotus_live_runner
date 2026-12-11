@@ -1,0 +1,10 @@
+adb nohup screenrecord --time-limit 105 --bit-rate 12000000 --size 1080x1920 /sdcard/export.mp4 >/dev/null 2>&1 &
+sleep 2
+px 905 78
+sleep 25
+shot 25_export_a
+sleep 35
+shot 26_export_b
+sleep 30
+shot 27_export_c
+pull /sdcard/export.mp4
