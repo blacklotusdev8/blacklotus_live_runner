@@ -26,6 +26,14 @@ name: bins
 # older sha's tgz is simply gone and a prebuilt dispatch for it reads NO-ASSET - which looks exactly like a broken tree.
 # Check the sha against the prune before diagnosing anything, and rebuild with force_build instead of chasing it.
 #
+# AN ASSET THAT EXISTS CAN STILL BE UNUSABLE (2026-12-11), and the fingerprint is a missing stamp_version plus
+# "NO BIN WAS RUN" at 0 seconds. e2e_local.sh reads stamp_version to decide whether a downloaded asset can be trusted;
+# the publish-on-build step used to write a stamp without it, so every asset from that path was refused before its bin
+# started (e2e_dragonwarrior at 3af3f4487, run 48803373564). Both writers emit it now, but before a prebuilt dispatch
+# the check is the stamp, not the presence:
+#   curl -sL -H "Authorization: token $TOK" -H 'Accept: application/octet-stream' <asset-url> \
+#     | tar -xzO --wildcards '*BUILD-STAMP.txt' | head -1     # want: stamp_version=1
+#
 # AND A DISPATCHER'S OWN ANCESTRY CHECK IS A BLOCKER, NOT A NOTE (2026-12-11). Before sending a dispatch, resolve every
 # sha it will name and confirm it is an ancestor of the target in the SAME call as the POST. A sha that does not resolve
 # yet is a stop: on 2026-12-11 a dispatch went out naming a branch that had not been pushed, because the POST returned
