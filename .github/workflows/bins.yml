@@ -693,7 +693,12 @@ jobs:
             # "artifact did not arrive" family as the publisher bug this morning. A bin that printed nothing is a failed
             # bin and is scored as one, with its status line written; only a log that HAS output and no recognisable
             # check line stops the run, because that is a shape the harness genuinely cannot read.
-            if [ "$ARMS" = "0" ]; then
+            # AND A BIN THAT NEVER RAN IS NOT A BIN WITH AN UNREADABLE COUNT. rc=2 is the wrapper's SETUP failure: the
+            # port was held, a prebuilt binary was missing, or the build stamp could not be read - it prints why and
+            # exits before the bin starts. e2e_dragonwarrior in run 48803373564 was exactly that (stamp_version 'none'
+            # in the asset), and this guard reported it as "no arm count", which is a different fact about a different
+            # thing. rc=0 and rc=1 are the only codes where a bin ran and a count is owed.
+            if [ "$ARMS" = "0" ] && [ "$rc" -le 1 ]; then
               if [ -s "$OUT/$slug.txt" ]; then
                 echo "::error title=no arm count::$bin printed output but neither a '<N> passed, <M> failed' tally nor any anchored '[E2E...] PASS'/'FAIL' line, so this run cannot say how many arms reported. Print the tally through gaucho_server::arms::Arms, or print check lines in that shape."
                 exit 1
