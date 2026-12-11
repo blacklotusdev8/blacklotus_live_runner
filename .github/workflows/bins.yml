@@ -333,6 +333,10 @@ jobs:
         # it was on the far side of the build, so a dispatch that could never run anything looked like a slow run for
         # half an hour and was reported as "the first bin has not finished". A name that is in the baseline is named as
         # that, because "add it to the run table" and "this job never runs it" are different answers.
+        # `only` is SPACE-separated. The loop below is `for want in $ONLY` on the default IFS, so a comma-joined
+        # list arrives as one name and fails as "matches nothing ... or fix the name", which reads as if one of the
+        # names were wrong when the list is the problem (2026-12-11, run 48734769075: six names joined with commas,
+        # refused before the build with the whole string quoted back and "closest names" listing single bins).
         env:
           ONLY: ${{ inputs.only }}
         run: |
@@ -341,6 +345,14 @@ jobs:
             echo "only: empty - this run takes every line of scripts/e2e_device_free.txt"
             exit 0
           fi
+          case "$ONLY" in
+            *,*)
+              # A comma list is one name to the loop below. Say that rather than letting it read as a wrong name.
+              echo "::error title=only is space-separated::only=$ONLY contains a comma, so the job sees one name. Separate the names with spaces: only=bin-a bin-b"
+              echo "result=BAD-ONLY" >> "$GITHUB_ENV"
+              exit 1
+              ;;
+          esac
           bad=0
           for want in $ONLY; do
             if grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt; then
