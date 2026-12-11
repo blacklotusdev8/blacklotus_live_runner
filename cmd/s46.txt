@@ -1,0 +1,7 @@
+px 540 1155
+sleep 8
+shot 78_exp_c
+sleep 32
+shot 79_exp_d
+sleep 32
+shot 80_exp_e
