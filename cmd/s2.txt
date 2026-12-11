@@ -1,0 +1,13 @@
+adb wm size 1080x1920
+adb wm density 420
+sleep 3
+adb wm size
+adb wm density
+adb pm list packages com.lotus.athaar
+adb am force-stop com.lotus.athaar
+adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+sleep 8
+adb dumpsys window | grep -iE "mCurrentFocus"
+status
+shot 02_launch
+adb logcat -d -t 400 | grep -iE "athaar|FATAL|AndroidRuntime|Unable" | tail -30
