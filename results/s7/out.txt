@@ -1,0 +1,8 @@
+> adb wm size 1080x1920
+> adb wm density 420
+> sleep 6
+> adb wm size
+Physical size: 320x640
+Override size: 1080x1920
+> shot 05_home1080
+saved 05_home1080.png
