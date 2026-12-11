@@ -1,0 +1,3 @@
+px 490 1726
+sleep 4
+shot 21_panel
