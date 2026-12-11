@@ -1,0 +1,37 @@
+> adb wm size 1080x1920
+> adb wm density 420
+> sleep 3
+> adb wm size
+Physical size: 320x640
+Override size: 1080x1920
+> adb wm density
+Physical density: 160
+Override density: 420
+> adb pm list packages com.lotus.athaar
+> adb am force-stop com.lotus.athaar
+> adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+  bash arg: -p
+  bash arg: com.lotus.athaar
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, com.lotus.athaar, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "com.lotus.athaar"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="com.lotus.athaar"
+data="android.intent.category.LAUNCHER"
+** No activities found to run, monkey aborted.
+> sleep 8
+> adb dumpsys window | grep -iE "mCurrentFocus"
+  mCurrentFocus=Window{86c9106 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}
+> status
+pid=
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity b441edf pid=1186 userId=0 uid=10168 displayId=0(type=INTERNAL)
+      mResumed=true mStopped=false mFinished=false
+> shot 02_launch
+saved 02_launch.png
+> adb logcat -d -t 400 | grep -iE "athaar|FATAL|AndroidRuntime|Unable" | tail -30
+Segmentation fault 
