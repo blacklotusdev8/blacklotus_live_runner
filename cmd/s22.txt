@@ -1,0 +1,14 @@
+px 490 1726
+sleep 4
+px 83 1128
+sleep 2
+shot 23_kalima_panel
+px 999 454
+sleep 3
+adb nohup screenrecord --time-limit 22 --bit-rate 16000000 --size 1080x1920 /sdcard/synck.mp4 >/dev/null 2>&1 &
+sleep 3
+px 543 1295
+sleep 15
+shot 24_kalima
+sleep 8
+pull /sdcard/synck.mp4
