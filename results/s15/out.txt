@@ -1,0 +1,17 @@
+> adb nohup screenrecord --time-limit 45 --bit-rate 16000000 --size 1080x1920 /sdcard/sync1.mp4 >/dev/null 2>&1 &
+> sleep 3
+> px 543 1295
+> sleep 12
+> shot 14_play12
+saved 14_play12.png
+> sleep 12
+> shot 15_play24
+saved 15_play24.png
+> sleep 14
+> shot 16_play38
+saved 16_play38.png
+> sleep 8
+> adb ls -l /sdcard/sync1.mp4
+-rw-rw---- 1 u0_a170 media_rw 1658999 2026-12-11 10:30 /sdcard/sync1.mp4
+> pull /sdcard/sync1.mp4
+/sdcard/sync1.mp4: 1 file pulled, 0 skipped. 158.8 MB/s (1658999 bytes in 0.010s)
