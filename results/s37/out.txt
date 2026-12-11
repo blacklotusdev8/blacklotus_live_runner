@@ -1,0 +1,35 @@
+> px 540 950
+> sleep 5
+> shot 61_sheet
+saved 61_sheet.png
+> px 540 509
+> sleep 4
+> shot 62_list
+saved 62_list.png
+> px 540 1556
+> sleep 4
+> shot 63_picked
+saved 63_picked.png
+> px 774 1226
+> sleep 2
+> adb input keyevent 123
+> sleep 1
+> adb input keyevent 67
+> adb input keyevent 67
+> adb input text 3
+> sleep 1
+> adb input keyevent 4
+> sleep 3
+> shot 64_range
+saved 64_range.png
+> px 540 1863
+> sleep 3
+> px 540 1757
+> sleep 14
+> shot 65_editor
+saved 65_editor.png
+> status
+pid=6512
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity edd4b59 pid=1186 userId=0 uid=10169 displayId=0(type=INTERNAL)
+      mResumed=false mStopped=true mFinished=false
+  ACTIVITY com.lotus.athaar/.MainActivity bfa3a37 pid=6512 userId=0 uid=10192 displayId=0(type=INTERNAL)
