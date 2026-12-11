@@ -126,8 +126,8 @@ jobs:
           # suite was then skipped by BOTH workflows, silently, for a sha that had never been tested. Run inputs are not
           # on the run object (checked: .inputs is absent), so the answer comes from the run's own steps: the "Lib unit
           # tests" step is success when the suite ran, skipped when it did not.
-          IDS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs?per_page=100" \
-            | jq -r --arg n "check-only $SHA" '[.workflow_runs[] | select(.name==$n) | select(.conclusion=="success")] | .[].id')
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs?per_page=100" > /tmp/runs.json
+          IDS=$(jq -r --arg n "check-only $SHA" '[.workflow_runs[] | select(.name==$n) | select(.conclusion=="success")] | .[].id' /tmp/runs.json)
           ACCEPT=""; WHY=""
           for id in $IDS; do
             lib=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$API/actions/runs/$id/jobs" \
@@ -149,6 +149,19 @@ jobs:
           else
             echo "green=0" >> "$GITHUB_OUTPUT"
             echo "gate: no green check-only run covers $SHA with the lib suite in it (runs seen: ${IDS:-none}), checking here"
+            # A NEAR MISS MUST SAY ITS OWN NAME. This gate accepts only a run named exactly `check-only <sha>`, and a
+            # `check <sha>` from check.yml looks close enough to fool a reader: the ledger lane dispatched that one and
+            # waited on a run this step would never accept. When nothing matches, print what was seen - the runs whose
+            # name mentions this sha or starts with "check", then every workflow name in the window - so a silent wait
+            # becomes a message that names the near miss.
+            echo "gate: runs that mention this sha or a check workflow and were NOT accepted:"
+            jq -r --arg s "$SHA" --arg n "check-only $SHA" '
+              [.workflow_runs[]
+               | select(.name != $n)
+               | select((.name | ascii_downcase | contains($s[0:9])) or (.name | ascii_downcase | startswith("check")))
+               | "  \(.id) \(.name) \(.status)/\(.conclusion // "-")"] | .[0:12][]' /tmp/runs.json
+            echo "gate: workflow names in the window:"
+            jq -r '[.workflow_runs[].name] | unique | .[0:12][] | "  " + .' /tmp/runs.json
           fi
       - name: Compile gate
         if: steps.known.outputs.green != '1'
