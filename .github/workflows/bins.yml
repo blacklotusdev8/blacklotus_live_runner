@@ -34,6 +34,9 @@ on:
       force_build:
         type: string
         default: "false"
+      contains:
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       ref:
@@ -56,6 +59,10 @@ on:
         description: "Build here even when ci-bins has an asset for this sha. Required by any lane that needs a build measurement: a run that downloaded an asset measures nothing about the build."
         type: boolean
         default: false
+      contains:
+        description: "Optional: space-separated full shas of the fixes this run claims to measure. For each, the run answers `git merge-base --is-ancestor <sha> HEAD` after checkout and prints [ANCESTRY] in-tree yes|no into the log, the status file and the run summary - so a run that measured a tree without the fix says so itself instead of reading as a failed fix."
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -414,6 +421,44 @@ jobs:
             echo "result=BAD-ONLY" >> "$GITHUB_ENV"
             exit 1
           fi
+      - name: Ancestry - does this tree contain the fixes the run claims to measure?
+        # A run that measures a tree without the fix reads exactly like a fix that did not work: on 2026-12-11 the
+        # archer basic bin came back 4 pass / 6 fail at 440b96104 and it was not a regression - archer-table-form had
+        # forked before archer-basic-bow, so that sha carried the old bin without the bow fix and
+        # `git merge-base --is-ancestor ab8b698a9 HEAD` answers no. One command turns "the fix did not work" into
+        # "the fix was not in the tree" before anyone bisects, so a dispatch can name the fixes it claims and the run
+        # answers for each of them.
+        if: always()
+        env:
+          CONTAINS: ${{ inputs.contains }}
+        run: |
+          set +e
+          if [ -z "${CONTAINS:-}" ]; then
+            echo "ancestry: no fix named on this dispatch (contains is empty)"
+            exit 0
+          fi
+          SHA=$(git rev-parse HEAD)
+          echo "ancestry against $SHA"
+          MISSING=""
+          for c in $CONTAINS; do
+            if git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then
+              line="[ANCESTRY] $c in-tree yes"
+            else
+              line="[ANCESTRY] $c in-tree NO - this tree does not contain it, so this run cannot say anything about it"
+              MISSING="$MISSING $c"
+            fi
+            echo "$line"
+            echo "$line" >> /tmp/ancestry.txt
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          done
+          # A HARD STOP, not a printed line. A run that says it measures a fix and does not contain it will produce a
+          # verdict about older code, and a green from that run is worse than no run at all: it is the number somebody
+          # cites as "the fix works". So it stops before any bin runs.
+          if [ -n "$MISSING" ]; then
+            echo "::error title=fix not in this tree::this dispatch named$MISSING as the fix it measures, and the tree at $SHA does not contain it. No bin was run: a verdict from this tree would be about older code. Check the branch's fork point with git merge-base --is-ancestor, then dispatch at a sha that carries the fix."
+            exit 1
+          fi
+
       - name: Run the bins (quiet log)
         env:
           ONLY: ${{ inputs.only }}
