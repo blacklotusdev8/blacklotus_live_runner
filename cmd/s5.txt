@@ -1,0 +1,6 @@
+adb am force-stop com.lotus.athaar
+adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+sleep 12
+adb dumpsys window | grep -i mCurrentFocus
+status
+shot 03_home
