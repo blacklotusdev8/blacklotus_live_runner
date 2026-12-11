@@ -9,6 +9,12 @@ name: bins
 # results/bins-<sha>.txt and the second overwrote the first (2026-12-09: the silent sweep's PASS detail was replaced
 # by the skyhunter run's FAIL at the same sha, and the numbers were gone).
 #
+# THE STATUS LINES CARRY A FORMAT TAG, `fmt 2`, ADDED 2026-12-11. A reader of results/bins-*.status.txt must require the
+# tag it knows: the fields have moved twice in two days (voidcells arrived, then arms-from), and a reader that assumes a
+# fixed position reads the wrong number out of an older line without any error. `fmt 2` is: <slug> exit <rc> fmt 2 <OK|
+# FAIL|TIMEOUT|SETUP> arms <n> arms-from <derivation...> scored unmeasured <n> voidcells <n> pass-lines <n> fail-lines
+# <n> [prepare ...] finished <iso>.
+#
 # Two names in this file are easy to get wrong, and each cost a dispatch on 2026-12-11:
 #   `only` takes the ROW name from scripts/e2e_device_free.txt column 1, not the bin's file stem
 #          (row `gaucho-e2e-class-door-rows`, file rust/src/bin/e2e_class_door_rows.rs);
@@ -637,7 +643,31 @@ jobs:
             printf '%s\n' "$ann" | grep -qE '^\[ANNOTATE\] .*: [0-9]+ cell\(s\) annotated, [0-9]+ marked void' || {
               echo "::error title=annotator silent::$bin was scored without the annotator reporting what it annotated (exit $av). Nothing below can be read as annotated until scripts/bins_annotate.py prints its [ANNOTATE] line."
               exit 1; }
-            p=$(grep -c "PASS" "$OUT/$slug.txt"); f=$(grep -c "FAIL" "$OUT/$slug.txt")
+            # ARMS COME FROM THE BIN'S OWN TALLY, NEVER FROM A WORD IN PROSE (2026-12-11). `grep -c "PASS"` counted every
+            # line containing the substring: one run reported `arms 12` where all twelve were PASSIVE lines
+            # ([SWEEP] SKIP-PASSIVE, [SWEEP] PASSIVE-TEXT, [SWEEP] PASSIVE) plus the file's own `result PASS` header, and
+            # the bin had printed no check line in that form at all. FAILED counted as FAIL and BYPASS as PASS, so a
+            # change that turned ACTIVE lines into PASSIVE ones moved the number without a single check changing.
+            # The count now comes from the tally the bin's own Arms helper prints last -
+            # `[E2E...] N passed, M failed, K skipped - X of Y declared arms reported` - and only falls back to anchored
+            # check lines when a bin prints no tally, which is most of the 217 that have not converted yet. An anchored
+            # line is `[E2E...] PASS ` with a space after the word, so PASSIVE, SKIP-PASSIVE, BYPASS and FAILED cannot
+            # match. Do not fix this by adding words to the pattern: that only moves which prose counts.
+            p=$(grep -cE '^\[E2E[A-Z-]*\] PASS( |$)' "$OUT/$slug.txt" || true)
+            f=$(grep -cE '^\[E2E[A-Z-]*\] FAIL( |$)' "$OUT/$slug.txt" || true)
+            TALLY=$(grep -oE '^\[E2E[A-Z-]*\] [0-9]+ passed, [0-9]+ failed' "$OUT/$slug.txt" | tail -1 || true)
+            if [ -n "$TALLY" ]; then
+              ARMS=$(printf '%s\n' "$TALLY" | sed -E 's/.*\] ([0-9]+) passed, ([0-9]+) failed/\1 \2/' | awk '{print $1+$2}')
+              ARMS_FROM="the bin's tally \"$TALLY\""
+            else
+              ARMS=$((p+f)); ARMS_FROM="anchored check lines ($p pass, $f fail - this bin prints no tally)"
+            fi
+            # A number nobody can derive is worse than no number: it compares across shas and looks measured. A bin that
+            # prints neither a tally nor an anchored check line stops the run instead of scoring zero arms silently.
+            if [ "$ARMS" = "0" ]; then
+              echo "::error title=no arm count::$bin printed neither a '<N> passed, <M> failed' tally nor any anchored '[E2E...] PASS'/'FAIL' line, so this run cannot say how many arms reported. Print the tally through gaucho_server::arms::Arms, or print check lines in that shape."
+              exit 1
+            fi
             # ARMS, NOT PRINTED LINES. A bin that prints ten green lines of which four measured nothing reads as ten arms
             # in the header, and that is the shape that fooled three readers tonight (2026-12-11, the 12380 row). The bin
             # says which of its arms could not be scored with a VACUOUS line, and says why in an UNMEASURED line when the
@@ -689,12 +719,12 @@ jobs:
             elif [ "${f:-0}" -gt 0 ] && [ "$st" != FAIL ]; then
               echo "verdict: $bin is $st from $WHY_ST and printed $f fail-line(s) as well - the two disagree, read the file"
             fi
-            echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
-            { echo "sha $SHA bin $bin exit $rc status $st arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            echo "$st bin $bin exit $rc arms $ARMS from $ARMS_FROM scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            { echo "sha $SHA fmt 2 bin $bin exit $rc status $st arms $ARMS arms-from $ARMS_FROM scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
               cat "$OUT/$slug.txt"
             } > "$CI/results/bins-$SHA-${slug}-${CFG}.txt"
-            echo "$slug exit $rc $st arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
+            echo "$slug exit $rc fmt 2 $st arms $ARMS arms-from $ARMS_FROM scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             # A per-bin push that does not land is recorded and the loop carries on, because aborting here would lose
             # every bin after it. The run fails at the end of the loop instead: the end-of-run step republishes the
             # whole set, and if that also fails the job is red rather than quietly short of evidence (2026-12-11).
