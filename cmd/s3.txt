@@ -1,0 +1,4 @@
+install apk/app.apk
+sleep 5
+adb pm list packages com.lotus.athaar
+adb shell df -h /data
