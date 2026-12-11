@@ -22,6 +22,10 @@ name: bins
 #          has a different sha from the commit it copies - name the sha main carries, not the one the
 #          branch was written at.
 #
+# NO-ASSET IS A RELEASE-RETENTION FACT, NOT A TREE PROBLEM (2026-12-11). The ci-bins release keeps ten assets, so an
+# older sha's tgz is simply gone and a prebuilt dispatch for it reads NO-ASSET - which looks exactly like a broken tree.
+# Check the sha against the prune before diagnosing anything, and rebuild with force_build instead of chasing it.
+#
 # AND A DISPATCHER'S OWN ANCESTRY CHECK IS A BLOCKER, NOT A NOTE (2026-12-11). Before sending a dispatch, resolve every
 # sha it will name and confirm it is an ancestor of the target in the SAME call as the POST. A sha that does not resolve
 # yet is a stop: on 2026-12-11 a dispatch went out naming a branch that had not been pushed, because the POST returned
