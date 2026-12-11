@@ -1,0 +1,4 @@
+adb wm size
+adb wm density
+adb shell settings get system font_scale
+shot 66_now
