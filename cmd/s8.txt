@@ -1,0 +1,3 @@
+px 540 950
+sleep 4
+shot 06_setup
