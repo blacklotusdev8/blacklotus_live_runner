@@ -1,0 +1,10 @@
+> px 540 1155
+> sleep 8
+> shot 78_exp_c
+saved 78_exp_c.png
+> sleep 32
+> shot 79_exp_d
+saved 79_exp_d.png
+> sleep 32
+> shot 80_exp_e
+saved 80_exp_e.png
