@@ -1,0 +1,9 @@
+> sleep 12
+> shot 45_proc_a
+saved 45_proc_a.png
+> sleep 25
+> shot 46_proc_b
+saved 46_proc_b.png
+> sleep 25
+> shot 47_proc_c
+saved 47_proc_c.png
