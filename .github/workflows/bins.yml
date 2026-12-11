@@ -503,8 +503,27 @@ jobs:
             echo "seed: $bin CQ2_SEED=$SEED ($SEED_WHY; override with server_seed)"
             # A row that sets CQ2_SEED in its own env column keeps it: `env` applies the later assignment over the
             # earlier one, and $envs comes after these two.
-            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
+            t0=$(date +%s)
+            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout -k 60 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
             rc=$?
+            el=$(( $(date +%s) - t0 ))
+            # WHICH OF THE TWO ENDED THE BIN. `timeout` without -k sends TERM and then waits for the child, so a child
+            # that ignores it keeps both alive: on the 2026-12-11 cancelled run the cleanup killed `timeout` (pid
+            # 106151) and its `gaucho-e2e-rune-universal` child (pid 116231) together at 4072 s, 27 minutes past the
+            # wrapper's own 2400 s limit, and the overrun read as a slow bin rather than as a harness that could not
+            # end one. -k 60 gives the child a minute and then KILLs it, and the two lines below say which happened.
+            # 137 alone is not enough to call it a timeout: an OOM kill reports the same, so the elapsed time is the
+            # tie-break - only a kill after the wrapper's own limit is the wrapper's.
+            TO=0
+            if [ $rc = 124 ]; then
+              TO=1; echo "wrapper: TIMEOUT - timeout(1) ended $bin at its 2400 s limit after ${el}s (TERM was enough)"
+            elif [ $rc = 137 ] && [ "$el" -ge 2400 ]; then
+              TO=1; echo "wrapper: TIMEOUT-KILLED - timeout(1) sent KILL to $bin after the 60 s grace, at ${el}s; the bin ignored TERM"
+            elif [ $rc = 137 ]; then
+              echo "wrapper: exited 137 at ${el}s, before the 2400 s limit - not the wrapper's kill (an OOM kill reads the same way); scored as a bin failure"
+            else
+              echo "wrapper: exited $rc at ${el}s - the bin ended itself"
+            fi
             # The per-bin file a lane reads carries its own seed, or a red has no reproduction command. A comment line
             # is safe for scripts/bins_annotate.py, whose patterns are anchored at the start of a line.
             sed -i "1i # CQ2_SEED=$SEED ($SEED_WHY)" "$OUT/$slug.txt" 2>/dev/null
@@ -528,7 +547,7 @@ jobs:
             # without opening the log. The old pass-lines/fail-lines fields stay: readers that parse them still work.
             u=$(grep -c '^\[E2E\] VACUOUS' "$OUT/$slug.txt" || true)
             why=$(grep -m1 '^\[E2E\] UNMEASURED ' "$OUT/$slug.txt" | sed 's/^\[E2E\] UNMEASURED //' | cut -c1-400 || true)
-            st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
+            st=$([ $rc = 0 ] && echo OK || { [ "$TO" = 1 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             # EXIT 3 IS "MEASURED NOTHING", AND IT IS NEITHER OK NOR FAIL. scripts/e2e_local.sh and Arms::finish exit 3
             # when every declared arm skipped and none ran: an event window that is shut today (foot26 is 6.9 to 6.22),
