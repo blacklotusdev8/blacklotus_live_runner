@@ -1,0 +1,4 @@
+px 490 1726
+sleep 3
+adb uiautomator dump /sdcard/ui.xml
+pull /sdcard/ui.xml
