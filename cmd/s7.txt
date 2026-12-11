@@ -1,0 +1,5 @@
+adb wm size 1080x1920
+adb wm density 420
+sleep 6
+adb wm size
+shot 05_home1080
