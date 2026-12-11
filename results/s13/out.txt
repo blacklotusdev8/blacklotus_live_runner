@@ -1,0 +1,4 @@
+> px 537 1427
+> sleep 4
+> shot 11_set
+saved 11_set.png
