@@ -1,0 +1,13 @@
+px 319 1121
+sleep 3
+shot 70_kalima
+px 998 451
+sleep 3
+adb nohup screenrecord --time-limit 30 --bit-rate 16000000 --size 1080x1920 /sdcard/wk2.mp4 >/dev/null 2>&1 &
+sleep 3
+px 543 1295
+sleep 20
+shot 71_play
+sleep 9
+adb ls -l /sdcard/wk2.mp4
+pull /sdcard/wk2.mp4
