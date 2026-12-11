@@ -635,7 +635,10 @@ jobs:
               cat "$OUT/$slug.txt"
             } > "$CI/results/bins-$SHA-${slug}-${CFG}.txt"
             echo "$slug exit $rc $st arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
-            ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
+            # A per-bin push that does not land is recorded and the loop carries on, because aborting here would lose
+            # every bin after it. The run fails at the end of the loop instead: the end-of-run step republishes the
+            # whole set, and if that also fails the job is red rather than quietly short of evidence (2026-12-11).
+            ci_push "bins $SHA ${bin} ${st}" || { CIPUSH_FAILED=1; echo "::warning title=ci push::$bin finished but its per-bin detail did not reach ci - the end-of-run step republishes it with the rest, and this run fails if that fails too"; }
             [ $rc = 3 ] && UNMEASURED=$((UNMEASURED+1))
             [ $rc = 3 ] || { [ $rc = 0 ] || FAILED=$((FAILED+1)); }
             # Counted from the verdict, not from the annotator's exit code: a bin whose void cells lost to its fail
@@ -646,6 +649,10 @@ jobs:
           # The summary names every outcome a bin can have, so a shut event window is visible in the line a lane reads
           # rather than absent from it.
           echo "bins run $n, failed $FAILED, void $VOIDED, unmeasured $UNMEASURED"
+          if [ "${CIPUSH_FAILED:-0}" = 1 ]; then
+            echo "::error title=per-bin detail did not reach ci::at least one bin's detail file was not published to refs/heads/ci during this run; the end-of-run step is the second chance and the job fails if it misses too"
+            exit 1
+          fi
           echo "result=$([ $n -gt 0 ] && [ $FAILED = 0 ] && [ $VOIDED = 0 ] && [ $UNMEASURED = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
       - name: Publish what this job built (publish-on-build, keep the ten newest)
         # The build above is worth 22.7 minutes once unless the binaries outlive the job. This packs the executables -
@@ -703,11 +710,13 @@ jobs:
           fi
       - name: Push the detail to the private repo (branch ci)
         if: always()
-        # This step publishes evidence; it does not decide the run. It has already turned a green run red once (the
-        # filename above), and a step whose subject is the summary must not be able to fail because of how many bins it
-        # is summarising. A failure here is visible as its own red step and a warning, and the job's verdict stays with
-        # `result`, which the bins loop sets from the per-bin outcomes.
-        continue-on-error: true
+        # THIS STEP DECIDES WHETHER THE RUN HAS EVIDENCE, SO IT CAN FAIL THE JOB (2026-12-11). It used to
+        # continue-on-error, on the reasoning that a step summarising bins must not redden a run because of how many
+        # bins it summarises. That reasoning held for a summary that cannot be lost and failed for this one: run
+        # 48770169115's per-bin push was rejected, its rebase gave up, the step warned, and the job concluded SUCCESS
+        # with no detail file on ci at all. A later reader then sees no file and concludes the bin did not run, or reads
+        # the previous run's file as this one's. A green that cannot show what it measured is not a green, so a push
+        # that does not land now fails this step with the reason in the annotation.
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           ONLY: ${{ inputs.only }}
@@ -762,7 +771,11 @@ jobs:
           # its failures where they happen - a red run then reads as all-PASS to whoever opens the artifact
           # (2026-12-08: gaucho-e2e-questnames ran 137 passed / 4 failed and the detail file showed only PASS lines).
           # Only a file too big for a readable artifact is cut, and the cut says how many lines it dropped.
-          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} $(date -u +%FT%TZ)"
+          # THE FILE NAMES THE RUN THAT WROTE IT, on its first line. The stamped path carries the run id, but the path
+          # is not part of the file: a file copied out of the branch, or the plain "latest" name, could not say which
+          # run produced it, and on 2026-12-11 the audit of greens had to fall back on the per-run .status.txt to
+          # attribute anything. Now every file answers that itself, and MODE says whether it built or unpacked.
+          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
               # No bin files at all is a run that never reached a bin (no asset, a guard failure). Without this the
               # loop runs once on the literal glob and the file reads "== *.txt  line(s)", which looks like a parser
@@ -780,16 +793,23 @@ jobs:
           # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
           # onto the current tip instead of being reported and dropped - our file is its own path, so replaying
           # the commit on top of a newer ci cannot clobber another run's evidence.
+          PUSHED=0
           for attempt in 1 2 3; do
             if git push -q "$URL" HEAD:ci 2>/tmp/cipush.err; then
               echo "detail push: ok on attempt $attempt"
-              break
+              PUSHED=1; break
             fi
             sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -2
             echo "detail push: rejected on attempt $attempt, rebasing onto the current ci tip and retrying"
             git fetch -q "$URL" ci && git rebase -q FETCH_HEAD || { echo "detail push: could not rebase, giving up"; break; }
             sleep 3
           done
+          if [ "$PUSHED" != 1 ]; then
+            # The artifact exists here and nowhere else. Say exactly which file and which ref state, because the next
+            # reader's only other evidence is the absence of a file on ci, which reads like "the bin did not run".
+            echo "::error title=detail not published::$STAMPED and results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt did not reach refs/heads/ci after 3 attempts; the run has no evidence on the branch. Last git error: $(sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -1)"
+            exit 1
+          fi
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
