@@ -1,0 +1,6 @@
+px 540 509
+sleep 5
+shot 29_list
+px 540 1556
+sleep 4
+shot 30_picked
