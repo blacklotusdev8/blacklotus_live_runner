@@ -1,0 +1,12 @@
+px 540 1141
+sleep 4
+px 1008 453
+sleep 4
+shot 39_editor_ready
+px 905 78
+sleep 14
+shot 40_export_a
+sleep 26
+shot 41_export_b
+sleep 26
+shot 42_export_c
