@@ -1,0 +1,4 @@
+> px 490 1726
+> sleep 4
+> shot 18_textpanel
+saved 18_textpanel.png
