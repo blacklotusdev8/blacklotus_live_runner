@@ -1,0 +1,4 @@
+> px 537 380
+> sleep 4
+> shot 10_reciters2
+saved 10_reciters2.png
