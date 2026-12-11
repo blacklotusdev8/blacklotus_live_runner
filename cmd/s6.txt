@@ -1,0 +1,6 @@
+adb wm size 1440x2560
+adb wm density 560
+sleep 5
+adb wm size
+adb wm density
+shot 04_home1440
