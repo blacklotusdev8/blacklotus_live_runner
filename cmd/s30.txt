@@ -1,0 +1,5 @@
+px 905 78
+sleep 8
+shot 43_export_a
+sleep 22
+shot 44_export_b
