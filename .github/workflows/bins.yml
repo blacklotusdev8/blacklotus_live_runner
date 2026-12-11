@@ -9,6 +9,25 @@ name: bins
 # results/bins-<sha>.txt and the second overwrote the first (2026-12-09: the silent sweep's PASS detail was replaced
 # by the skyhunter run's FAIL at the same sha, and the numbers were gone).
 on:
+  # Callable, so bins-batch.yml can run a list of requests through a matrix with max-parallel instead of
+  # every lane firing its own dispatch into a free-for-all. A caller passes the same inputs a dispatch does.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      only:
+        type: string
+        default: ""
+      server_seed:
+        type: string
+        default: ""
+      bin_env:
+        type: string
+        default: ""
+      force_build:
+        type: string
+        default: "false"
   workflow_dispatch:
     inputs:
       ref:

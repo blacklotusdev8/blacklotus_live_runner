@@ -1,0 +1,44 @@
+name: bins-batch
+# One entry point for a list of bins requests, so the builds queue instead of racing.
+#
+# Why this exists (2026-12-11): every workflow here keys its concurrency group on the request, on purpose - a shared
+# group let one lane's dispatch cancel another's queued run on 2026-12-08 - so nothing is ever lost and nothing is
+# ever throttled either. Seven jobs each doing a full cargo build then run at once, and the emulator lane's server
+# build sat in its own step for twenty minutes while five bins builds competed with it. The fix is a queue, not a cap
+# on lanes: a matrix over the requests with max-parallel bounds how many builds are in flight, and the rest wait
+# their turn in the matrix rather than being cancelled.
+#
+# Each matrix item calls bins.yml itself, so there is one copy of the steps. The called run keeps its own name,
+# its own results files and its own verdict, so nothing downstream has to learn a new shape.
+on:
+  workflow_dispatch:
+    inputs:
+      requests:
+        description: 'JSON list of requests, e.g. [{"sha":"<40 hex>","only":"e2e_archer_table","force_build":"true"}]'
+        type: string
+        required: true
+      parallel:
+        description: 'How many requests run at once. 2 is the default because a 29-minute build twice over is about an hour for a batch; raise it only if batches start starving the lanes.'
+        type: string
+        default: "2"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  batch:
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJson(inputs.parallel) }}
+      matrix:
+        request: ${{ fromJson(inputs.requests) }}
+    # A calling job passes its permissions to the called workflow, so this is the only place they are set.
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/bins.yml
+    with:
+      ref: ${{ matrix.request.sha }}
+      only: ${{ matrix.request.only || '' }}
+      server_seed: ${{ matrix.request.server_seed || '' }}
+      bin_env: ${{ matrix.request.bin_env || '' }}
+      force_build: ${{ matrix.request.force_build || 'false' }}
