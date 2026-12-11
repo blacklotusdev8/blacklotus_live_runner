@@ -226,6 +226,20 @@ jobs:
           cargo build --release --bins > /tmp/build.log 2>&1; rc=$?
           T1=$(date +%s)
           echo "build seconds: $((T1-T0)) (exit $rc)"
+          if [ $rc -eq 0 ]; then
+            # The stamp, written by the tree that was just built, in the same shell: what these binaries were built
+            # FROM, in a form the run that downloads the asset can check instead of guessing from an mtime. See
+            # scripts/build_stamp.sh in the private repo. A sha from before that script existed still builds: the
+            # asset then carries the old three-line stamp and a run that reads it says UNSTAMPED.
+            cd .. || true
+            if [ -x scripts/build_stamp.sh ]; then
+              CQ2_BUILD_STAMP_BY="build workflow run ${GITHUB_RUN_ID:-?} (${GITHUB_WORKFLOW:-?})" \
+                scripts/build_stamp.sh write release --bin gaucho-server || echo "::warning title=stamp::build_stamp.sh write failed - the asset will carry no usable stamp"
+            else
+              echo "::warning title=stamp::this tree has no scripts/build_stamp.sh, so the asset carries only built_from"
+            fi
+            cd rust || true
+          fi
           if [ $rc -ne 0 ]; then
             sed -e 's/\x1b\[[0-9;]*m//g' /tmp/build.log > /tmp/build.plain
             echo "----- build errors (headers and locations only, no source) -----"
@@ -246,9 +260,14 @@ jobs:
           grep -qx gaucho-server /tmp/exes.txt || { echo "gaucho-server missing from target/release"; exit 1; }
           # The stamp: the asset's name says which sha it is FOR, and this file says which tree it was built FROM. An
           # asset named for a sha with nothing inside recording one cannot be checked by the run that downloads it, and
-          # a bins run would then report on a tree nobody checked out (2026-12-10). Written before the tar so it is
-          # inside the archive, and added to the list explicitly because it is not executable.
-          printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$(git rev-parse HEAD)" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+          # a bins run would then report on a tree nobody checked out (2026-12-10). The build job wrote it from
+          # scripts/build_stamp.sh; this step only checks it is here and describes something. A tree from before that
+          # script existed gets the three-line fallback, and a run that reads it says UNSTAMPED.
+          if [ ! -s BUILD-STAMP.txt ] || ! grep -q '^sources_digest=' BUILD-STAMP.txt; then
+            echo "::warning title=stamp::no sources_digest in BUILD-STAMP.txt - writing the built_from-only fallback, so a run that reads it will say UNSTAMPED"
+            printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$(git rev-parse HEAD)" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+          fi
+          echo "stamp: $(grep -c . BUILD-STAMP.txt) lines, $(grep -c '^bin ' BUILD-STAMP.txt) binaries, sources_digest $(sed -n 's/^sources_digest=//p' BUILD-STAMP.txt | head -1)"
           echo BUILD-STAMP.txt >> /tmp/exes.txt
           echo "packing $(wc -l < /tmp/exes.txt) executables"
           tar czf /tmp/"$name" -T /tmp/exes.txt
@@ -303,5 +322,8 @@ jobs:
             -o /tmp/back.tgz "$API/releases/assets/$ID"
           T1=$(date +%s)
           tar tzf /tmp/back.tgz > /dev/null && echo "download+verify seconds: $((T1-T0)), $(ls -l /tmp/back.tgz | awk '{print $5}') bytes"
+          # the asset describes itself: the stamp travels inside the archive, so a lane that downloads it can check
+          # what built these binaries without trusting the asset's name
+          tar xzOf /tmp/back.tgz BUILD-STAMP.txt 2>/dev/null | sed -n '1,3p' || echo "no BUILD-STAMP.txt inside the asset"
           echo "a lane pays about $((T1-T0)) s here instead of the build"
           { echo "### build $name"; echo; echo "    build: $(grep -c . /tmp/exes.txt 2>/dev/null || echo 0) executables"; echo "    download+verify: $((T1-T0)) s"; } >> "$GITHUB_STEP_SUMMARY"
