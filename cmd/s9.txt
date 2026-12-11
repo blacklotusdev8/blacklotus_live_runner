@@ -1,0 +1,3 @@
+px 537 510
+sleep 4
+shot 07_reciters
