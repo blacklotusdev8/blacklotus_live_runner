@@ -1,0 +1,11 @@
+> adb wm size 1440x2560
+> adb wm density 560
+> sleep 5
+> adb wm size
+Physical size: 320x640
+Override size: 1440x1920
+> adb wm density
+Physical density: 160
+Override density: 560
+> shot 04_home1440
+saved 04_home1440.png
