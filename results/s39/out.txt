@@ -1,0 +1,35 @@
+> adb nohup screenrecord --time-limit 26 --bit-rate 16000000 --size 1080x1920 /sdcard/wk1.mp4 >/dev/null 2>&1 &
+> sleep 3
+> px 543 1295
+> sleep 8
+> shot 67_play8
+saved 67_play8.png
+> sleep 8
+> shot 68_play16
+saved 68_play16.png
+> sleep 10
+> adb ls -l /sdcard/wk1.mp4
+-rw-rw---- 1 u0_a186 media_rw 3465336 2026-12-11 11:14 /sdcard/wk1.mp4
+> pull /sdcard/wk1.mp4
+/sdcard/wk1.mp4: 1 file pulled, 0 skipped. 103.7 MB/s (3465336 bytes in 0.032s)
+> adb logcat -d -t 300 | grep -iE "audio|ExoPlayer|Media3|Transformer|athaar" | tail -20
+12-11 11:14:00.695   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(19)
+12-11 11:14:01.579   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(23)
+12-11 11:14:02.024   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(11)
+12-11 11:14:02.214   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(18)
+12-11 11:14:02.442   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(25)
+12-11 11:14:02.762   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(63)
+12-11 11:14:02.987   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(7)
+12-11 11:14:03.664   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(14)
+12-11 11:14:04.095   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(11)
+12-11 11:14:04.259   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(4)
+12-11 11:14:04.529   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(11)
+12-11 11:14:04.603   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(8)
+12-11 11:14:05.197   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(48)
+12-11 11:14:05.254   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(15)
+12-11 11:14:05.368   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(26)
+12-11 11:14:05.594   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(9)
+12-11 11:14:07.723   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(4)
+12-11 11:14:08.311   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(18)
+12-11 11:14:08.698   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(9)
+12-11 11:14:09.852   418   515 D AudioFlinger: mixer(0x712000855930) throttle end: throttle time(1)
