@@ -1,0 +1,27 @@
+> adb am force-stop com.lotus.athaar
+> adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+  bash arg: -p
+  bash arg: com.lotus.athaar
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, com.lotus.athaar, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "com.lotus.athaar"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="com.lotus.athaar"
+data="android.intent.category.LAUNCHER"
+Events injected: 1
+## Network stats: elapsed time=21ms (0ms mobile, 0ms wifi, 21ms not connected)
+> sleep 12
+> adb dumpsys window | grep -i mCurrentFocus
+  mCurrentFocus=Window{295fa8a u0 com.lotus.athaar/com.lotus.athaar.MainActivity}
+> status
+pid=6523
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity b441edf pid=1186 userId=0 uid=10168 displayId=0(type=INTERNAL)
+      mResumed=false mStopped=true mFinished=false
+  ACTIVITY com.lotus.athaar/.MainActivity 3196cba pid=6523 userId=0 uid=10192 displayId=0(type=INTERNAL)
+> shot 03_home
+saved 03_home.png
