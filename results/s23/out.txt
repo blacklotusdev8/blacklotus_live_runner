@@ -1,0 +1,23 @@
+> adb nohup screenrecord --time-limit 14 --bit-rate 16000000 --size 1080x1920 /sdcard/splash.mp4 >/dev/null 2>&1 &
+> sleep 2
+> adb am force-stop com.lotus.athaar
+> sleep 1
+> adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+  bash arg: -p
+  bash arg: com.lotus.athaar
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, com.lotus.athaar, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "com.lotus.athaar"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="com.lotus.athaar"
+data="android.intent.category.LAUNCHER"
+Events injected: 1
+## Network stats: elapsed time=21ms (0ms mobile, 0ms wifi, 21ms not connected)
+> sleep 11
+> pull /sdcard/splash.mp4
+/sdcard/splash.mp4: 1 file pulled, 0 skipped. 118.8 MB/s (1457954 bytes in 0.012s)
