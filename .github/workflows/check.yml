@@ -313,8 +313,12 @@ jobs:
               timeout 1200 bash scripts/e2e_local.sh "$bin" > "$OUT/$bin.txt" 2>&1
             rc=$?
             p=$(grep -c "PASS" "$OUT/$bin.txt"); f=$(grep -c "FAIL" "$OUT/$bin.txt")
-            st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
-            echo "$st bin $bin exit $rc pass-lines $p fail-lines $f"
+            # Arms, not printed lines, and the bin's own reason when it could not establish its fixture: the same header
+            # shape the bins lane carries (2026-12-11).
+            u=$(grep -c '^\[E2E\] VACUOUS' "$OUT/$bin.txt" || true)
+            why=$(grep -m1 '^\[E2E\] INVALID ' "$OUT/$bin.txt" | sed 's/^\[E2E\] INVALID //' | cut -c1-400 || true)
+            st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || { [ $rc = 3 ] && echo UNMEASURED || echo FAIL; }; }; })
+            echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f${why:+ reason $why}"
             echo "$st $bin exit $rc pass $p fail $f" >> $OUT/summary.txt
             [ $rc = 0 ] || FAILED=$((FAILED+1))
           done < "$LIST"

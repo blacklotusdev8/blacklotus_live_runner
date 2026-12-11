@@ -509,6 +509,13 @@ jobs:
               echo "::error title=annotator silent::$bin was scored without the annotator reporting what it annotated (exit $av). Nothing below can be read as annotated until scripts/bins_annotate.py prints its [ANNOTATE] line."
               exit 1; }
             p=$(grep -c "PASS" "$OUT/$slug.txt"); f=$(grep -c "FAIL" "$OUT/$slug.txt")
+            # ARMS, NOT PRINTED LINES. A bin that prints ten green lines of which four measured nothing reads as ten arms
+            # in the header, and that is the shape that fooled three readers tonight (2026-12-11, the 12380 row). The bin
+            # says which of its arms could not be scored with a VACUOUS line, and says why in an INVALID line when the
+            # cause was a fixture it could not establish - that reason is lifted into the header so the gate reads it
+            # without opening the log. The old pass-lines/fail-lines fields stay: readers that parse them still work.
+            u=$(grep -c '^\[E2E\] VACUOUS' "$OUT/$slug.txt" || true)
+            why=$(grep -m1 '^\[E2E\] INVALID ' "$OUT/$slug.txt" | sed 's/^\[E2E\] INVALID //' | cut -c1-400 || true)
             st=$([ $rc = 0 ] && echo OK || { [ $rc = 124 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
             [ $av = 3 ] && st=VOID
             # EXIT 3 IS "MEASURED NOTHING", AND IT IS NEITHER OK NOR FAIL. scripts/e2e_local.sh and Arms::finish exit 3
@@ -522,12 +529,12 @@ jobs:
             # outcome as exit 3 and is checked here as well: a bin that reaches the annotator without the harness line
             # (an older tree, a bin run by hand) must not come out of this step reading as a pass.
             [ $av = 4 ] && st=UNMEASURED
-            echo "$st bin $bin exit $rc pass-lines $p fail-lines $f prepare $prep"
-            { echo "sha $SHA bin $bin exit $rc status $st pass-lines $p fail-lines $f prepare $prep"
+            echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            { echo "sha $SHA bin $bin exit $rc status $st arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
               cat "$OUT/$slug.txt"
             } > "$CI/results/bins-$SHA-${slug}-${CFG}.txt"
-            echo "$slug exit $rc $st pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
+            echo "$slug exit $rc $st arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 3 ] && UNMEASURED=$((UNMEASURED+1))
             [ $rc = 3 ] || { [ $rc = 0 ] || FAILED=$((FAILED+1)); }
