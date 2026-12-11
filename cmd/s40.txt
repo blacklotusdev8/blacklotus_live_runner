@@ -1,0 +1,5 @@
+px 543 1295
+sleep 1
+px 490 1726
+sleep 4
+shot 69_panel
