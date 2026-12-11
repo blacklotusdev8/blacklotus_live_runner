@@ -1,0 +1,22 @@
+> adb nohup screenrecord --time-limit 170 --bit-rate 8000000 --size 1080x1920 /sdcard/export2.mp4 >/dev/null 2>&1 &
+> sleep 3
+> px 905 78
+> sleep 40
+> shot 48_exp_a
+saved 48_exp_a.png
+> sleep 45
+> shot 49_exp_b
+saved 49_exp_b.png
+> sleep 45
+> shot 50_exp_c
+saved 50_exp_c.png
+> sleep 45
+> shot 51_exp_d
+saved 51_exp_d.png
+> pull /sdcard/export2.mp4
+/sdcard/export2.mp4: 1 file pulled, 0 skipped. 67.0 MB/s (179305 bytes in 0.003s)
+> adb logcat -d -t 400 | grep -iE "Media3|Transformer|Export|muxer|error|Exception" | tail -20
+12-11 10:42:21.147  5722  6327 W GLSUser : [AppCertManager] Exception while requesting key: 
+12-11 10:42:21.147  5722  6327 W GLSUser : java.util.concurrent.ExecutionException: avvw: Parse Proto Exception.
+12-11 10:42:21.147  5722  6327 W GLSUser : Caused by: avvw: Parse Proto Exception.
+Segmentation fault 
