@@ -1,0 +1,12 @@
+> px 784 1096
+> sleep 2
+> adb input keyevent 67
+> sleep 1
+> adb input keyevent 4
+> sleep 2
+> shot 12_fix
+saved 12_fix.png
+> px 537 1757
+> sleep 10
+> shot 13_editor
+saved 13_editor.png
