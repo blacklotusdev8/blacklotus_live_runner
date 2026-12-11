@@ -892,10 +892,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: server-logs-${{ github.run_id }}
+          # /tmp/tmp.* rather than /tmp/*: the runner's own /tmp/snap-private-tmp is unreadable and the glob made the
+          # upload step fail with EACCES on 2026-12-11, which turned a bin failure into an upload failure.
           path: |
-            /tmp/*/server.log
-            /tmp/*/bin.log
-          if-no-files-found: warn
+            /tmp/tmp.*/server.log
+            /tmp/tmp.*/bin.log
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Fail the job when anything failed
