@@ -314,6 +314,11 @@ jobs:
         working-directory: rust
         run: |
           set +e
+          # names_of lives in /tmp/names_of.sh, written by the extractor step above. Every step is its own shell, so
+          # it has to be sourced here too. Without this the failure path below printed `names_of: command not found`
+          # instead of the failing test's name (run 48725828873 at 4e56e4cb, 2026-12-11) - a red that cannot name its
+          # own failure, which is the same class of fault as a gate that cannot name its sha.
+          . /tmp/names_of.sh 2>/dev/null || echo "::error title=name extractor missing::/tmp/names_of.sh was not written by the extractor step, so a failing bin test cannot be named"
           T0=$(date +%s)
           total_lines=0; bins=0; ran_bins=0; ran_tests=0; failed=""
           for f in $(grep -rl '#\[test\]' src/bin --include='*.rs' 2>/dev/null | sort); do
@@ -327,6 +332,13 @@ jobs:
             else
               echo "bin $name: FAILED, $n #[test] lines in the file"
               sed -e 's/\x1b\[[0-9;]*m//g' "/tmp/bintest-$name.log" > "/tmp/bintest-$name.plain"
+              # The reason, in the gate's own log. Until 2026-12-11 this branch printed the bin's name and nothing
+              # else, so a red here said which bin and never why: gaucho-e2e-gems failed at 27 s on 4e56e4cb and the
+              # cargo log sat in a file nobody could read, which is how a stale base came to look like a broken
+              # docs-only path.
+              echo "----- tail of $name's log -----"
+              tail -n 40 "/tmp/bintest-$name.plain"
+              echo "----- end tail -----"
               names_of "/tmp/bintest-$name.plain"
               failed="$failed $name"
             fi
