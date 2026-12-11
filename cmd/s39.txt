@@ -1,0 +1,11 @@
+adb nohup screenrecord --time-limit 26 --bit-rate 16000000 --size 1080x1920 /sdcard/wk1.mp4 >/dev/null 2>&1 &
+sleep 3
+px 543 1295
+sleep 8
+shot 67_play8
+sleep 8
+shot 68_play16
+sleep 10
+adb ls -l /sdcard/wk1.mp4
+pull /sdcard/wk1.mp4
+adb logcat -d -t 300 | grep -iE "audio|ExoPlayer|Media3|Transformer|athaar" | tail -20
