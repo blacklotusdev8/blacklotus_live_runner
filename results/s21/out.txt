@@ -1,0 +1,15 @@
+> px 306 1128
+> sleep 2
+> px 999 454
+> sleep 3
+> adb nohup screenrecord --time-limit 24 --bit-rate 16000000 --size 1080x1920 /sdcard/sync5w.mp4 >/dev/null 2>&1 &
+> sleep 3
+> px 543 1295
+> sleep 16
+> shot 22_5w
+saved 22_5w.png
+> sleep 8
+> adb ls -l /sdcard/sync5w.mp4
+-rw-rw---- 1 u0_a170 media_rw 1916365 2026-12-11 10:32 /sdcard/sync5w.mp4
+> pull /sdcard/sync5w.mp4
+/sdcard/sync5w.mp4: 1 file pulled, 0 skipped. 129.8 MB/s (1916365 bytes in 0.014s)
