@@ -636,7 +636,9 @@ jobs:
             # A row that sets CQ2_SEED in its own env column keeps it: `env` applies the later assignment over the
             # earlier one, and $envs comes after these two.
             t0=$(date +%s)
-            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout -k 60 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
+            # CQ2_SERVER_LOG_OUT: the server's own stdout, one file per bin, so this job can publish it. The log used to
+            # live only in the mktemp data dir e2e_local.sh deletes, and the artifact step below never ran on a red.
+            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" CQ2_SERVER_LOG_OUT="$OUT/$slug.server.txt" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout -k 60 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
             rc=$?
             el=$(( $(date +%s) - t0 ))
             # WHICH OF THE TWO ENDED THE BIN. `timeout` without -k sends TERM and then waits for the child, so a child
@@ -972,22 +974,25 @@ jobs:
             echo
             echo "run $GITHUB_RUN_ID, mode ${MODE:-unknown}, detail published on refs/heads/ci as \`$STAMPED\`"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep the server logs when this run failed
-        # A FAILED RUN MUST KEEP THE EVIDENCE OF WHY (2026-12-11). The bins' own stdout is in the detail file on ci, but
-        # the server's log lives at /tmp/tmp.XXXX/server.log inside this job's workspace and died with the runner: the
-        # 25020 Spirit Focus red at 440b96104 could only be read from the bin's own lines because the server log was
-        # gone. An artifact rather than an append to the detail file, because the detail file is the bin's stdout and
-        # mixing the two makes both harder to read, and because a lane can fetch an artifact without a push.
-        if: failure()
+      - name: Server stdout, one file per bin
+        # A BIN'S VERDICT IS NOT A STEP FAILURE, AND THIS STEP READ `if: failure()` (2026-12-11). The harness is built so
+        # that no step fails until "Fail the job when anything failed" at the end: "Run the bins" returns 0 whatever the
+        # bins said and records the verdict in `result`. So failure() was false on every red run and this step was
+        # SKIPPED on all of them - the artifact was never uploaded once. A lane reading a bin's "server sent: <nothing>"
+        # then had no server side to check it against, and four reds in one day were read as server faults before anyone
+        # noticed. always() is the whole fix: the server side is recorded for a green run too, which is what makes a
+        # green auditable instead of merely quiet.
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: server-logs-${{ github.run_id }}
-          # /tmp/tmp.* rather than /tmp/*: the runner's own /tmp/snap-private-tmp is unreadable and the glob made the
-          # upload step fail with EACCES on 2026-12-11, which turned a bin failure into an upload failure.
-          path: |
-            /tmp/tmp.*/server.log
-            /tmp/tmp.*/bin.log
-          if-no-files-found: ignore
+          # NAMED BY THE TREE, NOT THE RUN: server-logs-<sha40>, so a lane can name the artifact it needs without a run
+          # id. A run that died before the bins step exported its sha falls back to the run id rather than an empty name.
+          name: server-logs-${{ env.sha || github.run_id }}
+          # One file per bin, named by the bin's own slug, so two bins' logs never collide on `server.log` in one
+          # artifact. The old /tmp/tmp.*/server.log glob is gone for that reason - a multi-bin run put several
+          # identically named files in one artifact, and an artifact keeps one of them.
+          path: /tmp/bins/*.server.txt
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Fail the job when anything failed
