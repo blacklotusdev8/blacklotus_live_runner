@@ -1,0 +1,16 @@
+> echo "== emulator process"
+unknown command: echo
+> ps -ef | grep -iE "qemu|emulator" | grep -v grep | head -5
+unknown command: ps
+> echo "== audio props"
+unknown command: echo
+> adb shell getprop | grep -iE "audio" | head -20
+/system/bin/sh: shell: inaccessible or not found
+> echo "== audio flinger"
+unknown command: echo
+> adb shell dumpsys media.audio_flinger 2>/dev/null | head -20
+> status
+pid=9841
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity b441edf pid=1186 userId=0 uid=10168 displayId=0(type=INTERNAL)
+      mResumed=false mStopped=true mFinished=false
+  ACTIVITY com.lotus.athaar/.MainActivity 4e4ccba pid=9841 userId=0 uid=10192 displayId=0(type=INTERNAL)
