@@ -1,0 +1,12 @@
+px 306 1128
+sleep 2
+px 999 454
+sleep 3
+adb nohup screenrecord --time-limit 24 --bit-rate 16000000 --size 1080x1920 /sdcard/sync5w.mp4 >/dev/null 2>&1 &
+sleep 3
+px 543 1295
+sleep 16
+shot 22_5w
+sleep 8
+adb ls -l /sdcard/sync5w.mp4
+pull /sdcard/sync5w.mp4
