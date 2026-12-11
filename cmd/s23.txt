@@ -1,0 +1,7 @@
+adb nohup screenrecord --time-limit 14 --bit-rate 16000000 --size 1080x1920 /sdcard/splash.mp4 >/dev/null 2>&1 &
+sleep 2
+adb am force-stop com.lotus.athaar
+sleep 1
+adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+sleep 11
+pull /sdcard/splash.mp4
