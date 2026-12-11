@@ -1,0 +1,7 @@
+> install apk/app.apk
+Performing Streamed Install
+adb: failed to stat apk/app.apk: No such file or directory
+> sleep 5
+> adb pm list packages com.lotus.athaar
+> adb shell df -h /data
+/system/bin/sh: shell: inaccessible or not found
