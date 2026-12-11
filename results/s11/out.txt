@@ -1,0 +1,12 @@
+> px 784 1096
+> sleep 3
+> adb input keyevent 67
+> adb input keyevent 67
+> adb input keyevent 67
+> adb input keyevent 67
+> adb input text 3
+> sleep 2
+> adb input keyevent 4
+> sleep 3
+> shot 09_range2
+saved 09_range2.png
