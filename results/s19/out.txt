@@ -1,0 +1,4 @@
+> swipe 540 1750 540 900 500
+> sleep 4
+> shot 20_scroll
+saved 20_scroll.png
