@@ -422,6 +422,22 @@ jobs:
             echo "only: empty - this run takes every line of scripts/e2e_device_free.txt"
             exit 0
           fi
+          # THE DISPATCH ITSELF HAS A CEILING, AND IT FAILS SILENTLY (2026-12-11). A workflow_dispatch whose `only` was
+          # 434 characters created run 48832091971, which came back conclusion=failure with NO jobs at all - no gate, no
+          # log, no annotation, nothing to read. The same eighteen names split into 190 and 202 characters dispatched
+          # normally as 48832147746 and 48832161339. So the ceiling is at or below 434, it is documented nowhere we can
+          # point at, and its symptom is a run that looks like a broken runner. That is the worst shape a harness
+          # failure can take, so this refuses here, before any build, and prints the length and the count.
+          # REFUSE, DO NOT TRUNCATE: a truncated list drops bins silently, which is the original failure with the
+          # evidence removed.
+          NLEN=${#ONLY}
+          NCOUNT=$(printf '%s\n' $ONLY | wc -l)
+          if [ "$NLEN" -gt 380 ]; then
+            echo "::error title=only is too long::only is $NLEN characters for $NCOUNT bin(s), and this refuses above 380. A 434-character only created run 48832091971, which failed with zero jobs and no log at all; 190 and 202 dispatched normally, so the real ceiling is undocumented and somewhere below 434. Split the list across two dispatches - do not shorten the names."
+            echo "result=BAD-ONLY" >> "$GITHUB_ENV"
+            exit 1
+          fi
+          echo "only: $NCOUNT bin(s), $NLEN characters"
           case "$ONLY" in
             *,*)
               # A comma list is one name to the loop below. Say that rather than letting it read as a wrong name.
@@ -431,6 +447,7 @@ jobs:
               ;;
           esac
           bad=0
+          missing=""
           for want in $ONLY; do
             if grep -qE "^[[:space:]]*$want[[:space:]]*\|" scripts/e2e_device_free.txt; then
               echo "only: $want is a bin this job runs"
@@ -446,10 +463,16 @@ jobs:
                 echo "closest names in the list:"
                 echo "$near"
               fi
+              missing="$missing $want"
               bad=1
             fi
           done
           if [ "$bad" != 0 ]; then
+            # ONE LINE WITH EVERY MISSING NAME, not one error per name buried in the log: a dispatch that names several
+            # bins it cannot run is one mistake, and the reader needs the whole set to fix it in one edit.
+            if [ -n "$missing" ]; then
+              echo "::error title=names this run cannot find::none of these is a row in scripts/e2e_device_free.txt:$missing"
+            fi
             echo "result=BAD-ONLY" >> "$GITHUB_ENV"
             exit 1
           fi
