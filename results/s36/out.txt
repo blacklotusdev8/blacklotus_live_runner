@@ -1,0 +1,50 @@
+> install /home/runner/work/blacklotus_live_runner/blacklotus_live_runner/apk/app.apk
+Performing Streamed Install
+Success
+> sleep 6
+> adb pm list packages com.lotus.athaar
+package:com.lotus.athaar
+> adb wm size 1080x1920
+> adb wm density 420
+> sleep 4
+> adb am force-stop com.lotus.athaar
+> sleep 1
+> adb monkey -p com.lotus.athaar -c android.intent.category.LAUNCHER 1
+  bash arg: -p
+  bash arg: com.lotus.athaar
+  bash arg: -c
+  bash arg: android.intent.category.LAUNCHER
+  bash arg: 1
+args: [-p, com.lotus.athaar, -c, android.intent.category.LAUNCHER, 1]
+ arg: "-p"
+ arg: "com.lotus.athaar"
+ arg: "-c"
+ arg: "android.intent.category.LAUNCHER"
+ arg: "1"
+data="com.lotus.athaar"
+data="android.intent.category.LAUNCHER"
+Events injected: 1
+## Network stats: elapsed time=20ms (0ms mobile, 0ms wifi, 20ms not connected)
+> sleep 12
+> status
+pid=6512
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity edd4b59 pid=1186 userId=0 uid=10169 displayId=0(type=INTERNAL)
+      mResumed=false mStopped=true mFinished=false
+  ACTIVITY com.lotus.athaar/.MainActivity bfa3a37 pid=6512 userId=0 uid=10192 displayId=0(type=INTERNAL)
+> shot 60_launch
+saved 60_launch.png
+> adb getprop | grep -iE "audio.primary|audio.platform|ro.audio" 
+> adb dumpsys audio | head -12
+Events log: audio services lifecycle
+12-11 11:06:33:886 AudioService()
+
+Message handler (watch for unhandled messages):
+  Handler (com.android.server.audio.AudioService$AudioHandler) {8f36204} @ 336445
+    Looper (AudioService, tid 124) {44fc0a8}
+      (Total messages: 0, polling=true, quitting=false)
+
+MediaFocusControl dump time: 11:11:48 AM
+
+Audio Focus stack entries (last is top of stack):
+
+Failed to write while dumping service audio: Broken pipe
