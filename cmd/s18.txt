@@ -1,0 +1,5 @@
+px 306 1128
+sleep 2
+px 999 454
+sleep 3
+shot 19_after5
