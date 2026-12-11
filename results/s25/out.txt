@@ -1,0 +1,4 @@
+> px 540 950
+> sleep 5
+> shot 28_sheet2
+saved 28_sheet2.png
