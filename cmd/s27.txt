@@ -1,0 +1,16 @@
+px 774 1226
+sleep 3
+adb input keyevent 67
+adb input text 3
+sleep 1
+adb input keyevent 4
+sleep 3
+shot 31_range3
+px 540 1863
+sleep 16
+shot 32_editor3
+px 905 78
+sleep 10
+shot 33_export_a
+sleep 30
+shot 34_export_b
