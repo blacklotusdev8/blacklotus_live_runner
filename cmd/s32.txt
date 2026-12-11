@@ -1,0 +1,6 @@
+sleep 12
+shot 45_proc_a
+sleep 25
+shot 46_proc_b
+sleep 25
+shot 47_proc_c
