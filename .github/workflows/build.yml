@@ -265,7 +265,9 @@ jobs:
           # script existed gets the three-line fallback, and a run that reads it says UNSTAMPED.
           if [ ! -s BUILD-STAMP.txt ] || ! grep -q '^sources_digest=' BUILD-STAMP.txt; then
             echo "::warning title=stamp::no sources_digest in BUILD-STAMP.txt - writing the built_from-only fallback, so a run that reads it will say UNSTAMPED"
-            printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$(git rev-parse HEAD)" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+            # Same reason as bins.yml's publish step: without stamp_version an asset is refused by e2e_local.sh before
+            # the bin starts, so this fallback would produce a published asset nobody can run.
+            { echo "stamp_version=1"; printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$(git rev-parse HEAD)" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}"; } > BUILD-STAMP.txt
           fi
           echo "stamp: $(grep -c . BUILD-STAMP.txt) lines, $(grep -c '^bin ' BUILD-STAMP.txt) binaries, sources_digest $(sed -n 's/^sources_digest=//p' BUILD-STAMP.txt | head -1)"
           echo BUILD-STAMP.txt >> /tmp/exes.txt

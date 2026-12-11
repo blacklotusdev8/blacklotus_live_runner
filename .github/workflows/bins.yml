@@ -801,7 +801,14 @@ jobs:
           grep -qx gaucho-server /tmp/exes.txt || { echo "::error title=no server::gaucho-server is not among the executables - nothing published"; exit 1; }
           # Same stamp build.yml writes, for the same reason: the name says which sha the asset is for, the file says
           # which tree it was built from, and the run that downloads it checks the two agree.
-          printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$SHA" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}" > BUILD-STAMP.txt
+          # STAMP_VERSION IS WHAT MAKES THE ASSET USABLE AT ALL (2026-12-11). e2e_local.sh reads it to decide whether a
+          # downloaded asset can be trusted, and this writer did not emit it - so every asset published from a bins run
+          # came back as "stamp_version 'none'", the wrapper refused the binaries with "NO BIN WAS RUN", and the run
+          # read as a bin that printed nothing (e2e_dragonwarrior at 3af3f4487, run 48803373564). The real stamp's
+          # sources_digest is carried through when the build wrote one, so an asset from this path says as much about
+          # its tree as one from build.yml.
+          DIGEST=$(sed -n 's/^sources_digest=//p' BUILD-STAMP.txt 2>/dev/null | head -1)
+          { echo "stamp_version=1"; [ -n "$DIGEST" ] && echo "sources_digest=$DIGEST"; printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$SHA" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}"; } > BUILD-STAMP.txt
           echo BUILD-STAMP.txt >> /tmp/exes.txt
           echo "packing $(wc -l < /tmp/exes.txt) executables for $SHA"
           tar czf /tmp/"$NAME" -T /tmp/exes.txt || { echo "::error title=pack::tar failed for $NAME"; exit 1; }
