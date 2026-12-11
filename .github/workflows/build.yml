@@ -234,7 +234,7 @@ jobs:
             cd .. || true
             if [ -x scripts/build_stamp.sh ]; then
               CQ2_BUILD_STAMP_BY="build workflow run ${GITHUB_RUN_ID:-?} (${GITHUB_WORKFLOW:-?})" \
-                scripts/build_stamp.sh write release --bin gaucho-server || echo "::warning title=stamp::build_stamp.sh write failed - the asset will carry no usable stamp"
+                scripts/build_stamp.sh write release || echo "::warning title=stamp::build_stamp.sh write failed - the asset will carry no usable stamp"
             else
               echo "::warning title=stamp::this tree has no scripts/build_stamp.sh, so the asset carries only built_from"
             fi
