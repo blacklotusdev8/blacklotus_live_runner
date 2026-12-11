@@ -305,8 +305,11 @@ jobs:
           fi
           OUT=/tmp/rw; mkdir -p $OUT; : > $OUT/summary.txt
           n=0; FAILED=0
+          # Same trim as bins.yml: `xargs` parses quotes and emits nothing on an unmatched one, which made the row read
+          # as an empty name and vanish from the loop (2026-12-11).
+          trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"; printf '%s' "$s"; }
           while IFS= read -r bin; do
-            bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
+            bin=$(trim "$bin"); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
             n=$((n+1))
             PROFILE=release PORT=$((5816 + n*10)) PREPARE=scripts/e2e_prepare.py \

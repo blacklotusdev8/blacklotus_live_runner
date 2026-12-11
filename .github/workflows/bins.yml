@@ -575,12 +575,21 @@ jobs:
           # An `only` that names nothing in the list used to be caught HERE, after the build (2026-12-08: only=e2e_nobility,
           # a bin that was simply absent from the list). It is now its own step, before any build - see "Only - every name
           # an only asks for is a bin this job runs".
+          # TRIM WITHOUT xargs (2026-12-11). `echo "$f" | xargs` does not trim: xargs PARSES its input, so a field with an
+          # unmatched single quote makes it print `xargs: unmatched single quote` to stderr and emit NOTHING, and the row
+          # then reads as an empty name and is skipped by the `continue` below. A field with a balanced quote is mangled
+          # just as quietly. The set of rows the loop handled was not the set the file carried, and nothing said so.
+          # Bash parameter expansion trims whitespace and interprets nothing.
+          trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"; printf '%s' "$s"; }
           while IFS='|' read -r bin prep envs args; do
             rowno=$((rowno+1))
-            bin=$(echo "$bin" | xargs); [ -z "$bin" ] && continue
+            bin=$(trim "$bin"); [ -z "$bin" ] && continue
             case "$bin" in \#*) continue;; esac
+            # A row whose bin name still carries a quote or a backtick is a row this loop cannot run, and skipping it
+            # silently is how a bin disappears from a run that says it covered the list. Stop on it instead.
+            case "$bin" in *[\'\"\`]*) echo "::error title=unrunnable row::$bin on line $rowno of scripts/e2e_device_free.txt carries a quote or a backtick in its name, so this loop cannot run it. Nothing was skipped quietly: fix the row."; exit 1;; esac
             if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $bin "; then continue; fi
-            prep=$(echo "$prep" | xargs); envs=$(echo "$envs" | xargs); args=$(echo "$args" | xargs)
+            prep=$(trim "$prep"); envs=$(trim "$envs"); args=$(trim "$args")
             n=$((n+1))
             # The row is the unit, not the bin name (2026-12-10). A bin may legitimately appear on more than one row:
             # gaucho-e2e-midautumn is line 93 (closed window) and line 97 (CQ2_MA_WINDOW=0101-1231, open). Naming the
