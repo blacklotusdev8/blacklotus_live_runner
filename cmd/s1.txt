@@ -1,0 +1,5 @@
+status
+adb wm size
+adb wm density
+adb dumpsys window | grep -iE "mCurrentFocus|mFocusedApp"
+shot 01_state
