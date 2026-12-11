@@ -8,6 +8,13 @@ name: bins
 # file results/bins-<sha>-<bin>.txt, one per sha and bin: two runs at one sha used to share
 # results/bins-<sha>.txt and the second overwrote the first (2026-12-09: the silent sweep's PASS detail was replaced
 # by the skyhunter run's FAIL at the same sha, and the numbers were gone).
+#
+# Two names in this file are easy to get wrong, and each cost a dispatch on 2026-12-11:
+#   `only` takes the ROW name from scripts/e2e_device_free.txt column 1, not the bin's file stem
+#          (row `gaucho-e2e-class-door-rows`, file rust/src/bin/e2e_class_door_rows.rs);
+#   `contains` takes the full 40-char sha of a commit that is an ANCESTOR of the tree, and a cherry-pick
+#          has a different sha from the commit it copies - name the sha main carries, not the one the
+#          branch was written at.
 on:
   # Callable, so bins-batch.yml can run a list of requests through a matrix with max-parallel instead of
   # every lane firing its own dispatch into a free-for-all. A caller passes the same inputs a dispatch does.
@@ -44,7 +51,7 @@ on:
         type: string
         default: main
       only:
-        description: "Space separated bin names to run; empty = every line of the list. Each name must be spelled EXACTLY as scripts/e2e_device_free.txt spells it (column 1), and a name in scripts/e2e_bins_baseline.txt is refused outright - that list is the bins this job does not run"
+        description: "Space separated bin names to run; empty = every line of the list. Each name is the ROW name in scripts/e2e_device_free.txt (column 1), NOT the bin's file stem and not its cargo target - they differ: the row is `gaucho-e2e-class-door-rows` and the file is rust/src/bin/e2e_class_door_rows.rs. Read the row out of that list before dispatching; a name spelled from the filename is refused as unknown. A name in scripts/e2e_bins_baseline.txt is refused outright - that list is the bins this job does not run"
         type: string
         default: ""
       server_seed:
