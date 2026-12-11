@@ -1,0 +1,5 @@
+install /home/runner/work/blacklotus_live_runner/blacklotus_live_runner/apk/app.apk
+sleep 6
+adb pm list packages com.lotus.athaar
+adb which curl
+adb which wget
