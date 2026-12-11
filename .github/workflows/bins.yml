@@ -431,6 +431,7 @@ jobs:
         if: always()
         env:
           CONTAINS: ${{ inputs.contains }}
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set +e
           if [ -z "${CONTAINS:-}" ]; then
@@ -439,14 +440,21 @@ jobs:
           fi
           SHA=$(git rev-parse HEAD)
           echo "ancestry against $SHA"
+          # THE CHECKOUT IS SHALLOW, so `git merge-base --is-ancestor` answers NO for every commit that is not the tip:
+          # on 2026-12-11 the first real dispatch carrying a contains list was refused for three commits that are
+          # provably in the tree. The comparison goes through the API instead, where depth does not exist: compare
+          # <c>...<SHA> answers ahead (c is an ancestor, so the fix is in), identical, behind or diverged.
+          API=${API:-https://api.github.com/repos/blacklotusdev8/blacklotus_conquer}
           MISSING=""
           for c in $CONTAINS; do
-            if git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then
-              line="[ANCESTRY] $c in-tree yes"
-            else
-              line="[ANCESTRY] $c in-tree NO - this tree does not contain it, so this run cannot say anything about it"
-              MISSING="$MISSING $c"
-            fi
+            status=$(curl -s -H "Authorization: Bearer ${GH_TOKEN}" "$API/compare/$c...$SHA" | jq -r '.status // "unknown"')
+            case "$status" in
+              ahead|identical)
+                line="[ANCESTRY] $c in-tree yes ($status of $SHA)" ;;
+              *)
+                line="[ANCESTRY] $c in-tree NO ($status) - this tree does not contain it, so this run cannot say anything about it"
+                MISSING="$MISSING $c" ;;
+            esac
             echo "$line"
             echo "$line" >> /tmp/ancestry.txt
             echo "$line" >> "$GITHUB_STEP_SUMMARY"
