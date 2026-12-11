@@ -1,0 +1,7 @@
+echo "== emulator process"
+ps -ef | grep -iE "qemu|emulator" | grep -v grep | head -5
+echo "== audio props"
+adb shell getprop | grep -iE "audio" | head -20
+echo "== audio flinger"
+adb shell dumpsys media.audio_flinger 2>/dev/null | head -20
+status
