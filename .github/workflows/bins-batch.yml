@@ -36,6 +36,10 @@ jobs:
       contents: read
       actions: write
     uses: ./.github/workflows/bins.yml
+    # The token is declared required in bins.yml's workflow_call. A called workflow gets none of the caller's secrets
+    # unless they are passed, so this line is what makes the batch able to read the private repo at all.
+    secrets:
+      PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
     with:
       ref: ${{ matrix.request.sha }}
       only: ${{ matrix.request.only || '' }}

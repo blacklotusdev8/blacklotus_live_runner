@@ -12,6 +12,12 @@ on:
   # Callable, so bins-batch.yml can run a list of requests through a matrix with max-parallel instead of
   # every lane firing its own dispatch into a free-for-all. A caller passes the same inputs a dispatch does.
   workflow_call:
+    # A reusable workflow does not inherit the caller's secrets, and this job's first step after checkout reads
+    # PRIVATE_REPO_TOKEN. Without this declaration a batch item would check out the private repo with an empty token and
+    # fail before any bin ran, which is the shape that looks like a broken sha. bins-batch.yml passes it explicitly.
+    secrets:
+      PRIVATE_REPO_TOKEN:
+        required: true
     inputs:
       ref:
         type: string
