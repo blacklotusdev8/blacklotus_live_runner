@@ -686,9 +686,20 @@ jobs:
             fi
             # A number nobody can derive is worse than no number: it compares across shas and looks measured. A bin that
             # prints neither a tally nor an anchored check line stops the run instead of scoring zero arms silently.
+            # AN EMPTY LOG IS NOT AN UNREADABLE ONE (2026-12-11). This guard fired on e2e_dragonwarrior in run 48803373564
+            # where the bin had printed nothing at all - it died before its first check - and the annotation said "no arm
+            # count", which sends a reader to the bin's output shape instead of to why it never started. Worse, the
+            # `exit 1` stopped the step before the status line was written, so the detail never reached ci: the same
+            # "artifact did not arrive" family as the publisher bug this morning. A bin that printed nothing is a failed
+            # bin and is scored as one, with its status line written; only a log that HAS output and no recognisable
+            # check line stops the run, because that is a shape the harness genuinely cannot read.
             if [ "$ARMS" = "0" ]; then
-              echo "::error title=no arm count::$bin printed neither a '<N> passed, <M> failed' tally nor any anchored '[E2E...] PASS'/'FAIL' line, so this run cannot say how many arms reported. Print the tally through gaucho_server::arms::Arms, or print check lines in that shape."
-              exit 1
+              if [ -s "$OUT/$slug.txt" ]; then
+                echo "::error title=no arm count::$bin printed output but neither a '<N> passed, <M> failed' tally nor any anchored '[E2E...] PASS'/'FAIL' line, so this run cannot say how many arms reported. Print the tally through gaucho_server::arms::Arms, or print check lines in that shape."
+                exit 1
+              fi
+              echo "::error title=bin printed nothing::$bin produced no output at all - it never reached a check, so this is a failed bin and not a count it could not read. Scored FAIL and published."
+              st=FAIL
             fi
             # ARMS, NOT PRINTED LINES. A bin that prints ten green lines of which four measured nothing reads as ten arms
             # in the header, and that is the shape that fooled three readers tonight (2026-12-11, the 12380 row). The bin
