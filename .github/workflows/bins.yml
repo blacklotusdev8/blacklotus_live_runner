@@ -804,12 +804,31 @@ jobs:
             git fetch -q "$URL" ci && git rebase -q FETCH_HEAD || { echo "detail push: could not rebase, giving up"; break; }
             sleep 3
           done
+          # THE SUMMARY LINE A LANE READS FIRST. A run that reddens only because the push failed measured fine, and a
+          # lane that starts bisecting it wastes the measurement. So the summary opens with the state of the evidence,
+          # and says what to do: the numbers are in this job's log, republish from it rather than re-running the bin.
+          SUM=/tmp/bins-summary.md
           if [ "$PUSHED" != 1 ]; then
             # The artifact exists here and nowhere else. Say exactly which file and which ref state, because the next
             # reader's only other evidence is the absence of a file on ci, which reads like "the bin did not run".
-            echo "::error title=detail not published::$STAMPED and results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt did not reach refs/heads/ci after 3 attempts; the run has no evidence on the branch. Last git error: $(sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -1)"
+            {
+              echo "## PUBLISH FAILED - the measurement is in this job's log, do not re-run the bin"
+              echo
+              echo "Run $GITHUB_RUN_ID measured $SHA and its detail did not reach \`refs/heads/ci\` after 3 attempts."
+              echo "Verdict as measured: \`${result:-unknown}\`. Files it tried to publish: \`$STAMPED\` and \`results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt\`."
+              echo "Republish from the log above rather than dispatching the bin again: a second run answers a question this one already answered."
+              echo
+              echo "Last git error: $(sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -1)"
+            } > "$SUM"
+            echo "::error title=detail not published::the measurement is in this job's log and NOT on refs/heads/ci after 3 attempts; republish from the log rather than re-running the bin. Files: $STAMPED and results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt. Last git error: $(sed "s/${GH_TOKEN}/***/g" /tmp/cipush.err | tail -1)"
+            cat "$SUM" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          {
+            echo "### bins $SHA - ${result:-unknown}"
+            echo
+            echo "run $GITHUB_RUN_ID, mode ${MODE:-unknown}, detail published on refs/heads/ci as \`$STAMPED\`"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
