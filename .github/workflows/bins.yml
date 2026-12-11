@@ -561,18 +561,27 @@ jobs:
             u=$(grep -c '^\[E2E\] VACUOUS' "$OUT/$slug.txt" || true)
             why=$(grep -m1 '^\[E2E\] UNMEASURED ' "$OUT/$slug.txt" | sed 's/^\[E2E\] UNMEASURED //' | cut -c1-400 || true)
             st=$([ $rc = 0 ] && echo OK || { [ "$TO" = 1 ] && echo TIMEOUT || { [ $rc = 2 ] && echo SETUP || echo FAIL; }; })
-            [ $av = 3 ] && st=VOID
+            # WHICH FACT DECIDED THE WORD. The verdict line below used to say "from its exit code" whatever had actually
+            # set it, and on 2026-12-11 that sentence read `e2e_archer_table is VOID from its exit code (1)` when VOID
+            # had come from the annotator and the exit code had said failure. A verdict line that misnames its own
+            # source is worse than none: it is quoted as evidence.
+            WHY_ST="its exit code ($rc)"
+            [ $av = 3 ] && { st=VOID; WHY_ST="the annotator marking cell(s) void (annotator exit 3)"; }
+            # HOW MANY CELLS THE ANNOTATOR COULD NOT SPAWN, lifted out of its own [ANNOTATE] line and carried on every
+            # status line. Until now the only trace of them was the word VOID, which then hid a measured red behind an
+            # unmeasured verdict (see the fail-lines rule below).
+            vc=$(printf '%s\n' "$ann" | sed -n 's/.*, \([0-9][0-9]*\) marked void.*/\1/p' | head -1); vc=${vc:-0}
             # EXIT 3 IS "MEASURED NOTHING", AND IT IS NEITHER OK NOR FAIL. scripts/e2e_local.sh and Arms::finish exit 3
             # when every declared arm skipped and none ran: an event window that is shut today (foot26 is 6.9 to 6.22),
             # a fixture the box cannot build. The count still balances, so the process used to exit 0 - a green exit for
             # a run that established nothing (2026-12-10). It wins over VOID: a bin that ran no arm measured nothing
             # whatever the annotator made of its cells. It is not folded into `failed`, so the summary keeps a real red
             # and an empty run apart, and it is not green: result below needs UNMEASURED to be zero as well.
-            [ $rc = 3 ] && st=UNMEASURED
+            [ $rc = 3 ] && { st=UNMEASURED; WHY_ST="exit 3, every declared arm skipped"; }
             # The annotator returns 4 when the file it rewrote says every declared arm skipped, which is the same
             # outcome as exit 3 and is checked here as well: a bin that reaches the annotator without the harness line
             # (an older tree, a bin run by hand) must not come out of this step reading as a pass.
-            [ $av = 4 ] && st=UNMEASURED
+            [ $av = 4 ] && { st=UNMEASURED; WHY_ST="annotator exit 4, every declared arm skipped"; }
             # A BIN'S EXIT CODE IS NOT ITS VERDICT. gaucho-e2e-tao-status in run 48735893518 printed five arms, five
             # fail-lines and zero pass-lines, then returned from main and exited 0, so the row said OK. That shape is
             # not one bin's: main ends at the last println and the process exit code is whatever the language does by
@@ -583,19 +592,31 @@ jobs:
             if [ "${f:-0}" -gt 0 ] && [ "$st" = OK ]; then
               st=FAIL
               echo "verdict: $bin printed $f fail-line(s) and exited 0 - the fail-lines decided this, not the exit code"
+            elif [ "${f:-0}" -gt 0 ] && [ "$st" = VOID ]; then
+              # VOID IS ABOUT THE CELLS, NOT ABOUT THE RUN. The annotator marks a cell [VOID] when its monster could not
+              # be spawned, and this step let that word win the whole bin's verdict. e2e_archer_table at 113e8f0ea
+              # scored 91 arms, printed 63 pass-lines and 28 fail-lines, and the status line read `VOID` - so a measured
+              # red sat unread as an unmeasured run for the morning of 2026-12-11, and every reader who trusts the
+              # verdict word skipped it. A bin that scored its arms has measured, and what it measured is failure. The
+              # unspawned cells stay visible: `voidcells` on the status line, [VOID] rows in the file.
+              st=FAIL
+              echo "verdict: $bin scored $((p+f)) arm(s), printed $f fail-line(s) and the annotator marked $vc cell(s) void - the fail-lines decided this: the run measured, and what it measured is failure. The cells that were never spawned are [VOID] in the file and counted as voidcells on the status line"
             elif [ "${f:-0}" -gt 0 ] && [ "$st" != FAIL ]; then
-              echo "verdict: $bin is $st from its exit code ($rc) and printed $f fail-line(s) as well - the two disagree, read the file"
+              echo "verdict: $bin is $st from $WHY_ST and printed $f fail-line(s) as well - the two disagree, read the file"
             fi
-            echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
-            { echo "sha $SHA bin $bin exit $rc status $st arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            { echo "sha $SHA bin $bin exit $rc status $st arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
               cat "$OUT/$slug.txt"
             } > "$CI/results/bins-$SHA-${slug}-${CFG}.txt"
-            echo "$slug exit $rc $st arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
+            echo "$slug exit $rc $st arms $((p+f)) scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f finished $(date -u +%FT%TZ)" >> "$CI/$STATUS"
             ci_push "bins $SHA ${bin} ${st}" || echo "::warning title=ci push::$bin finished but its detail did not reach ci - it is still in this job's workspace and the end-of-run step will publish it with the rest"
             [ $rc = 3 ] && UNMEASURED=$((UNMEASURED+1))
             [ $rc = 3 ] || { [ $rc = 0 ] || FAILED=$((FAILED+1)); }
-            [ $av = 3 ] && VOIDED=$((VOIDED+1))
+            # Counted from the verdict, not from the annotator's exit code: a bin whose void cells lost to its fail
+            # lines is a red, and counting it in `void` as well would make the summary's two columns disagree with the
+            # per-bin line above them.
+            [ "$st" = VOID ] && VOIDED=$((VOIDED+1))
           done < scripts/e2e_device_free.txt
           # The summary names every outcome a bin can have, so a shut event window is visible in the line a lane reads
           # rather than absent from it.
