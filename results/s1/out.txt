@@ -1,0 +1,13 @@
+> status
+pid=
+  ACTIVITY com.google.android.apps.nexuslauncher/.NexusLauncherActivity b441edf pid=1186 userId=0 uid=10168 displayId=0(type=INTERNAL)
+      mResumed=true mStopped=false mFinished=false
+> adb wm size
+Physical size: 320x640
+> adb wm density
+Physical density: 160
+> adb dumpsys window | grep -iE "mCurrentFocus|mFocusedApp"
+  mCurrentFocus=Window{c18c0c0 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}
+  mFocusedApp=ActivityRecord{b441edf u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+> shot 01_state
+saved 01_state.png
