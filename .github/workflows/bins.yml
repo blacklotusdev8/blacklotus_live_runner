@@ -874,6 +874,22 @@ jobs:
             echo
             echo "run $GITHUB_RUN_ID, mode ${MODE:-unknown}, detail published on refs/heads/ci as \`$STAMPED\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the server logs when this run failed
+        # A FAILED RUN MUST KEEP THE EVIDENCE OF WHY (2026-12-11). The bins' own stdout is in the detail file on ci, but
+        # the server's log lives at /tmp/tmp.XXXX/server.log inside this job's workspace and died with the runner: the
+        # 25020 Spirit Focus red at 440b96104 could only be read from the bin's own lines because the server log was
+        # gone. An artifact rather than an append to the detail file, because the detail file is the bin's stdout and
+        # mixing the two makes both harder to read, and because a lane can fetch an artifact without a push.
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-logs-${{ github.run_id }}
+          path: |
+            /tmp/*/server.log
+            /tmp/*/bin.log
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
