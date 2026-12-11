@@ -573,6 +573,19 @@ jobs:
             # outcome as exit 3 and is checked here as well: a bin that reaches the annotator without the harness line
             # (an older tree, a bin run by hand) must not come out of this step reading as a pass.
             [ $av = 4 ] && st=UNMEASURED
+            # A BIN'S EXIT CODE IS NOT ITS VERDICT. gaucho-e2e-tao-status in run 48735893518 printed five arms, five
+            # fail-lines and zero pass-lines, then returned from main and exited 0, so the row said OK. That shape is
+            # not one bin's: main ends at the last println and the process exit code is whatever the language does by
+            # default, so a bin that fails every arm can still exit 0. The evidence is the arm lines, so fail-lines
+            # beats exit 0 and the line below says which of the two decided the verdict - the same rule as the timeout
+            # tie-break, where the status word is derived from the evidence rather than from the thing easiest to get
+            # wrong.
+            if [ "${f:-0}" -gt 0 ] && [ "$st" = OK ]; then
+              st=FAIL
+              echo "verdict: $bin printed $f fail-line(s) and exited 0 - the fail-lines decided this, not the exit code"
+            elif [ "${f:-0}" -gt 0 ] && [ "$st" != FAIL ]; then
+              echo "verdict: $bin is $st from its exit code ($rc) and printed $f fail-line(s) as well - the two disagree, read the file"
+            fi
             echo "$st bin $bin exit $rc arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
             { echo "sha $SHA bin $bin exit $rc status $st arms $((p+f)) scored unmeasured $u pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
