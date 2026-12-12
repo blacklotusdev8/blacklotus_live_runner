@@ -710,12 +710,36 @@ jobs:
             # bin's shape by adding words to this pattern: that only moves which prose counts.
             p=$(grep -cE '^\[E2E[A-Z0-9_-]*\] PASS( |$)' "$OUT/$slug.txt" || true)
             f=$(grep -cE '^\[E2E[A-Z0-9_-]*\] FAIL( |$)' "$OUT/$slug.txt" || true)
-            TALLY=$(grep -oE '^\[E2E[A-Z0-9_-]*\] [0-9]+ passed, [0-9]+ failed' "$OUT/$slug.txt" | tail -1 || true)
+            # THE TALLY PATTERN IS scripts/e2e_local.sh's, CHARACTER FOR CHARACTER (2026-12-12). A sweep of the tree found
+            # 288 tally-shaped lines and 105 the old anchored pattern did not match - 52 bins print `[E2E] done: N passed,
+            # M failed`, four print `N checks passed`, every table bin prints `N passed, M known bug, K failed` where the
+            # second number is not failures, and e2e_dw_areas prints `[AREAS]`. None of those bins went red; the harness
+            # counted them by their anchored PASS lines instead, so the job's number was not the bin's number. Two
+            # readers with two definitions disagree exactly where it hurts, so this one is the same string the gate's
+            # reader uses. The counts are taken as the number before `passed` and the number before `failed`, never by
+            # field position, because the known-bug field sits between them.
+            TALLY_RE='^\[[A-Z][A-Z0-9_-]*\]( [^,]{0,24}:)? [0-9]+( checks)? passed(, [0-9]+ known bug)?, [0-9]+ failed'
+            TALLY=$(grep -oE "$TALLY_RE" "$OUT/$slug.txt" | tail -1 || true)
             if [ -n "$TALLY" ]; then
-              ARMS=$(printf '%s\n' "$TALLY" | sed -E 's/.*\] ([0-9]+) passed, ([0-9]+) failed/\1 \2/' | awk '{print $1+$2}')
+              tp=$(printf '%s\n' "$TALLY" | sed -nE 's/.*[^0-9]([0-9]+) passed.*/\1/p')
+              tf=$(printf '%s\n' "$TALLY" | sed -nE 's/.*[^0-9]([0-9]+) failed.*/\1/p')
+              ARMS=$(( ${tp:-0} + ${tf:-0} ))
               ARMS_FROM="the bin's tally \"$TALLY\""
             else
               ARMS=$((p+f)); ARMS_FROM="anchored check lines ($p pass, $f fail - this bin prints no tally)"
+            fi
+            # A TALLY SHAPE NOBODY CAN READ IS A RED, NOT A FALLBACK (2026-12-12). The fallback above is for bins that
+            # print no tally at all; a bin that printed one in a shape the pattern above does not match is a different
+            # thing - it counted something and the harness cannot say what, and before this guard the run would have
+            # scored it off its PASS lines and looked fine. The gate's reader in scripts/e2e_local.sh refuses the same
+            # line for the same reason, so a bin cannot pass the gate and then be counted by a different rule here.
+            LOOSE_RE='([0-9]+ *passed|passed *[:=]? *[0-9]+).*([0-9]+ *failed|failed *[:=]? *[0-9]+)'
+            LOOSE=$(grep -cE "$LOOSE_RE" "$OUT/$slug.txt" || true)
+            if [ -z "$TALLY" ] && [ "${LOOSE:-0}" -gt 0 ] && [ "$rc" -le 1 ]; then
+              echo "::error title=tally shape not read::$bin printed a passed/failed line this job's pattern cannot parse, so its arm count is unknown rather than absent. The line(s):"
+              grep -E "$LOOSE_RE" "$OUT/$slug.txt" | tail -2 | sed 's/^/  /'
+              echo "  Add the shape to TALLY_RE here and to the same string in scripts/e2e_local.sh, or print the standard tally through gaucho_server::arms::Arms."
+              exit 1
             fi
             # A number nobody can derive is worse than no number: it compares across shas and looks measured. A bin that
             # prints neither a tally nor an anchored check line stops the run instead of scoring zero arms silently.
