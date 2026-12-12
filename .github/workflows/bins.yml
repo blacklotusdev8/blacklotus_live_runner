@@ -993,6 +993,41 @@ jobs:
               cat "$f"; } > "results/bins-$SHA-$bslug-${CFG}.txt"
             cp "results/bins-$SHA-$bslug-${CFG}.txt" "results/bins-$SHA-$bslug-${CFG}-run${GITHUB_RUN_ID}-${MODE}.txt"
           done
+          # EVERY FILE THIS STEP MEANT TO WRITE HAS TO BE THERE, NON-EMPTY, BEFORE IT COMMITS (2026-12-12). The empty-publish
+          # check below fails only when NOTHING is staged. Run 48392204631 died on one over-long name and staged nothing; the
+          # next such failure can stage the combined file and miss a bin's, or stage a file and write it empty, and "something
+          # is staged" reads green. So the files are checked one by one: the stamped file, the latest-name file, and for each
+          # bin in /tmp/bins both of its names. A run whose result is PASS but whose /tmp/bins holds no bin is also refused:
+          # PASS is only ever set after a bin ran, so no bin output under a PASS means the output went missing.
+          # THIS CHECKS PRESENCE ONLY, NOT TRUTH. A file that exists and carries a wrong tally, a header for the wrong sha, or
+          # a log cut at the size limit passes it. It stops a silent nothing; it does not stop a file that lies.
+          EXPECT="$STAMPED results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt"
+          NBIN=0
+          for f in /tmp/bins/*.txt; do
+            [ -e "$f" ] || continue
+            NBIN=$((NBIN+1))
+            b=$(basename "$f" .txt)
+            bslug=$(printf '%s' "$b" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
+            EXPECT="$EXPECT results/bins-$SHA-$bslug-${CFG}.txt results/bins-$SHA-$bslug-${CFG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          done
+          MISSING=""
+          for e in $EXPECT; do
+            [ -s "$e" ] || MISSING="$MISSING $e"
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error title=publish file missing or empty::this step meant to write these files and they are absent or empty in the ci checkout:$MISSING. Nothing is committed from this run; its measurement has no evidence on refs/heads/ci. The numbers are in this job's log. (Presence check only: it does not say a present file is right.)"
+            {
+              echo "## PUBLISH FILE MISSING OR EMPTY - this run's evidence on refs/heads/ci is incomplete"
+              echo
+              echo "Run $GITHUB_RUN_ID measured $SHA. Expected and not found (or empty):$MISSING"
+              echo "The numbers are in this job's log; republish from it rather than re-running the bin."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$NBIN" = 0 ] && [ "${result:-unknown}" = PASS ]; then
+            echo "::error title=PASS with no bin output::result is PASS but /tmp/bins holds no bin file, so the per-bin evidence this run should have published does not exist"
+            exit 1
+          fi
           git add -A
           # AN EMPTY PUBLISH IS A FAILURE, NOT A CLEAN SUCCESS (2026-12-12). Run 48392204631 measured fifteen bins green
           # and its publish step ended "nothing to commit, working tree clean" - indistinguishable in the log from a
