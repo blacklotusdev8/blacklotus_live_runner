@@ -396,6 +396,14 @@ jobs:
           fi
           python3 scripts/classify_change.py --self-test
           files=$(curl -s -H "Authorization: token $GH_TOKEN" "$API/compare/main...$SHA" | jq -r '.files[]?.filename' 2>/dev/null || true)
+          # The compare API stops listing at 300 files. A list that hits the cap may be missing a code path behind 300
+          # documentation ones, and docs_only is now what decides whether a real suite is skipped, so a truncated list
+          # is treated as a code change: the suite runs. Same direction as every other uncertainty here.
+          nfiles=$(printf '%s\n' "$files" | grep -c . || true)
+          if [ "${nfiles:-0}" -ge 300 ]; then
+            echo "lib suite: RUNS IN FULL - the compare API returned $nfiles files, which is its cap, so the changed-path list may be truncated and cannot be called documentation-only"
+            files=""
+          fi
           if [ -z "$files" ]; then
             echo "compare main...$SHA returned no files (or failed) - the lib suite runs"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
