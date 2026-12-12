@@ -763,7 +763,7 @@ jobs:
             # a run that established nothing (2026-12-10). It wins over VOID: a bin that ran no arm measured nothing
             # whatever the annotator made of its cells. It is not folded into `failed`, so the summary keeps a real red
             # and an empty run apart, and it is not green: result below needs UNMEASURED to be zero as well.
-            [ $rc = 3 ] && { st=UNMEASURED; WHY_ST="exit 3, every declared arm skipped"; }
+            [ $rc = 3 ] && { st=UNMEASURED; WHY_ST="exit 3, measured nothing - no PASS or FAIL line, or every declared arm skipped"; }
             # The annotator returns 4 when the file it rewrote says every declared arm skipped, which is the same
             # outcome as exit 3 and is checked here as well: a bin that reaches the annotator without the harness line
             # (an older tree, a bin run by hand) must not come out of this step reading as a pass.
