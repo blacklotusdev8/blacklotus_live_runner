@@ -408,9 +408,20 @@ jobs:
           only=$(echo "$out" | sed -n 's/^docs_only=//p')
           echo "docs_only=$only" >> "$GITHUB_OUTPUT"
           if [ "$only" = "true" ]; then
+            # THE SKIP IS NAMED, NOT LEFT UNSET (2026-12-12). Both suite steps are skipped by an `if:` below, so neither
+            # writes a verdict, and the closing step used to read an unset value as a pass. An unset value is a red now,
+            # so the skip has to say it is a skip: SKIP is a pass and an absent value is not.
+            echo "libtests=SKIP" >> "$GITHUB_ENV"
+            echo "integrationtests=SKIP" >> "$GITHUB_ENV"
             echo "lib suite: SKIPPED BY NAME - every changed path is documentation (.md or under docs/). cargo check, the arms guard, the /class guard and the doc-marker check all still ran."
           else
             echo "lib suite: RUNS IN FULL - the change touches at least one path that is not documentation."
+          fi
+          if [ "${{ inputs.lib_tests }}" != "true" ] && [ "${{ github.event_name }}" != "schedule" ]; then
+            # The caller asked for a gate without the suites. That is a named skip too, for the same reason.
+            echo "lib suite: SKIPPED - this dispatch did not ask for lib_tests, so the suites do not run and say SKIP"
+            echo "libtests=SKIP" >> "$GITHUB_ENV"
+            echo "integrationtests=SKIP" >> "$GITHUB_ENV"
           fi
       - name: Lib unit tests
         id: lib-tests
@@ -512,7 +523,9 @@ jobs:
           # a pass because classify_change names it as one for a documentation-only tree; anything else, including an
           # empty value, has to be PASS to pass.
           BT="${bintests:-FAIL}"; [ "$BT" = SKIP ] && BT=PASS
-          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-FAIL}" != PASS ] || [ "${integrationtests:-FAIL}" != PASS ] || [ "$BT" != PASS ]; then
+          LT="${libtests:-FAIL}";       [ "$LT" = SKIP ] && LT=PASS
+          IT="${integrationtests:-FAIL}"; [ "$IT" = SKIP ] && IT=PASS
+          if [ "${check:-FAIL}" != PASS ] || [ "$LT" != PASS ] || [ "$IT" != PASS ] || [ "$BT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
             # 2026-12-10: this line used to say "does not compile, or its lib tests fail, or its bin tests fail" whatever
             # had actually failed. Run 48493848683 failed on the bins discovery guard and the annotation named three
