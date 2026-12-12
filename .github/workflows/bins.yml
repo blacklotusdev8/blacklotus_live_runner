@@ -864,8 +864,23 @@ jobs:
           # read as a bin that printed nothing (e2e_dragonwarrior at 3af3f4487, run 48803373564). The real stamp's
           # sources_digest is carried through when the build wrote one, so an asset from this path says as much about
           # its tree as one from build.yml.
-          DIGEST=$(sed -n 's/^sources_digest=//p' BUILD-STAMP.txt 2>/dev/null | head -1)
-          { echo "stamp_version=1"; [ -n "$DIGEST" ] && echo "sources_digest=$DIGEST"; printf 'built_from=%s\nbuilt_at=%s\nbuilt_by=%s run %s\n' "$SHA" "$(date -u +%FT%TZ)" "${GITHUB_WORKFLOW:-?}" "${GITHUB_RUN_ID:-?}"; } > BUILD-STAMP.txt
+          # THE BUILD'S OWN STAMP IS KEPT, NOT REWRITTEN (2026-12-13). This step used to write a new BUILD-STAMP.txt from
+          # scratch: stamp_version, sources_digest, built_from, built_at, built_by. That satisfied the first check
+          # (stamp_version) and dropped the `bin <name> sha256=...` lines, which scripts/build_stamp.sh verify needs for
+          # every `--bin` a run asks about - so every asset this step published came back "STAMP MISMATCH: the stamp does
+          # not describe gaucho-server" and a prebuilt run reported NO BIN WAS RUN, for every bin, including the bin that
+          # built it (gems at b0993c3a, runs 49023993384 and 49024891813). scripts/e2e_local.sh writes the real stamp, with
+          # one `bin` line per executable and the sources_digest, when it runs a non-prebuilt build; if that stamp is
+          # complete it is packed as it is. Only when it is absent or incomplete does the old minimal stamp get written,
+          # and then the step says so and refuses to publish an asset that cannot be consumed.
+          if [ -f BUILD-STAMP.txt ] && grep -q '^stamp_version=1$' BUILD-STAMP.txt && grep -q '^sources_digest=' BUILD-STAMP.txt && grep -q '^bin ' BUILD-STAMP.txt; then
+            echo "stamp: packing the build's own BUILD-STAMP.txt ($(grep -c '^bin ' BUILD-STAMP.txt) bin lines, sources_digest $(sed -n 's/^sources_digest=//p' BUILD-STAMP.txt | head -1 | cut -c1-12))"
+          else
+            echo "::error title=no usable build stamp::rust/target/release/BUILD-STAMP.txt is absent or lacks stamp_version=1, sources_digest or any 'bin <name> sha256=' line, so an asset packed now would be refused by every run that downloads it (STAMP MISMATCH, NO BIN WAS RUN). Not publishing it."
+            exit 1
+          fi
+          # Check the manifest after writing, not the exit code: the server is the bin every run asks about, so its line has to be there.
+          grep -q '^bin gaucho-server ' BUILD-STAMP.txt || { echo "::error title=stamp has no server line::BUILD-STAMP.txt has no 'bin gaucho-server' line, so every run that downloads this asset would be told the stamp does not describe the server. Not publishing."; exit 1; }
           echo BUILD-STAMP.txt >> /tmp/exes.txt
           echo "packing $(wc -l < /tmp/exes.txt) executables for $SHA"
           tar czf /tmp/"$NAME" -T /tmp/exes.txt || { echo "::error title=pack::tar failed for $NAME"; exit 1; }
