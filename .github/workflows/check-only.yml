@@ -431,15 +431,27 @@ jobs:
           sed -e 's/\x1b\[[0-9;]*m//g' /tmp/libtests.log > /tmp/libtests.plain
           echo "lib test seconds: $((T1-T0)) (exit $rc)"
           grep -h 'test result' /tmp/libtests.plain | sed 's/finished in.*//'
+          # THE VERDICT IS WRITTEN BEFORE ANYTHING ELSE CAN FAIL (2026-12-12). It used to be written at the end of the
+          # step, after the name extractor, so a failure inside the extractor's own path would have left `libtests`
+          # unset - and the closing step reads `${libtests:-PASS}`, which turns an unset verdict into a green. It is
+          # written first here so no path out of this step can lose the red.
+          echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           if [ $rc -ne 0 ]; then
             echo "----- failing tests (names only, no source) -----"
             names_of /tmp/libtests.plain | tee /tmp/libfail.names
             if [ ! -s /tmp/libfail.names ]; then
-              echo "::error title=failing test not named::the lib suite reported failures and the extractor produced no name - the log format moved, read /tmp/libtests.plain; this is not the same thing as a suite that passed"
+              # A RED WITH NO NAME IS ITS OWN ERROR, AND IT ENDS THE STEP (2026-12-12). The lib suite failed at
+              # 46177fa8 and this extractor produced no name at all, while the run before it named both tests, so the
+              # job reported "lib-tests=FAIL ... no step reported failure itself" - a red that costs a whole cycle to
+              # read. The failing section of the log is printed here and the step exits 1, which makes the job's own
+              # summary name this step instead of leaving a reader to find it.
+              echo "::error title=failing test not named::the lib suite reported failures and the extractor produced no name. The failure section of the log follows; this step now fails rather than reporting a red it cannot name."
+              sed -n '/^failures:/,$p' /tmp/libtests.plain | head -60
+              echo "----- end failing tests -----"
+              exit 1
             fi
             echo "----- end failing tests -----"
           fi
-          echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
       - name: Integration suite (rust/tests)
         id: integration-tests
@@ -464,15 +476,20 @@ jobs:
           echo "integration test seconds: $((T1-T0)) (exit $rc)"
           echo "integration suites reported: $(grep -c 'test result' /tmp/integrationtests.plain)"
           grep -h 'test result' /tmp/integrationtests.plain | awk '{p+=$4; f+=$6} END {print "integration totals: " p " passed, " f " failed"}'
+          # Same rule as the lib suite: the verdict is written first so no path can lose it, and a red the extractor
+          # cannot name fails this step rather than leaving the job to say "no step reported failure itself".
+          echo "integrationtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           if [ $rc -ne 0 ]; then
             echo "----- failing tests (names only, no source) -----"
             names_of /tmp/integrationtests.plain | tee /tmp/integrationfail.names
             if [ ! -s /tmp/integrationfail.names ]; then
-              echo "::error title=failing test not named::the integration suite reported failures and the extractor produced no name - the log format moved, read /tmp/integrationtests.plain; this is not the same thing as a suite that passed"
+              echo "::error title=failing test not named::the integration suite reported failures and the extractor produced no name. The failure section of the log follows; this step now fails rather than reporting a red it cannot name."
+              sed -n '/^failures:/,$p' /tmp/integrationtests.plain | head -60
+              echo "----- end failing tests -----"
+              exit 1
             fi
             echo "----- end failing tests -----"
           fi
-          echo "integrationtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           exit 0
       - name: Verdict
         id: verdict
