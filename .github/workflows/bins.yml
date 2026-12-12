@@ -956,7 +956,35 @@ jobs:
               fi
             done; } > "results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt"
           cp "results/bins-$SHA-${ONLY_SLUG}-${CFG}.txt" "$STAMPED"
-          git add -A; git commit -qm "bins $SHA ${result:-unknown}"
+          # ONE FILE PER BIN AS WELL AS THE COMBINED ONE. A citation names a bin, so it has to be checkable by the bin
+          # name it names. Run 48392204631 measured fifteen bins green in one dispatch and published a single file named
+          # after all fifteen rows, which no per-bin citation could be checked against even if it had published - the
+          # audit that found the sixteen missing citations could not have found them in that file's name either.
+          for f in /tmp/bins/*.txt; do
+            [ -e "$f" ] || continue
+            b=$(basename "$f" .txt)
+            bslug=$(printf '%s' "$b" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
+            { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
+              echo "bin $b (one bin of the dispatch's only=\"${ONLY:-all}\")"
+              cat "$f"; } > "results/bins-$SHA-$bslug-${CFG}.txt"
+            cp "results/bins-$SHA-$bslug-${CFG}.txt" "results/bins-$SHA-$bslug-${CFG}-run${GITHUB_RUN_ID}-${MODE}.txt"
+          done
+          git add -A
+          # AN EMPTY PUBLISH IS A FAILURE, NOT A CLEAN SUCCESS (2026-12-12). Run 48392204631 measured fifteen bins green
+          # and its publish step ended "nothing to commit, working tree clean" - indistinguishable in the log from a
+          # success, with the only trace a file that was not there. A green that cannot show what it measured is not a
+          # green, so a publish that stages nothing fails here and says what it expected to write.
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "::error title=publish wrote nothing::no detail file was staged in the ci checkout, so this run's measurement has no evidence on refs/heads/ci. Expected $STAMPED and one file per bin under results/bins-$SHA-*-${CFG}.txt. This is not a clean success: check that the Run the bins step wrote /tmp/bins/*.txt before this step ran."
+            {
+              echo "## PUBLISH WROTE NOTHING - this run has no evidence on refs/heads/ci"
+              echo
+              echo "Run $GITHUB_RUN_ID measured $SHA and staged no file at all. Expected \`$STAMPED\` and one per bin under \`results/bins-$SHA-*-${CFG}.txt\`."
+              echo "The numbers are in this job's log; republish from it rather than re-running the bin."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git commit -qm "bins $SHA ${result:-unknown}"
           # Concurrent runs push to this branch: three bins runs were in flight at one sha on 2026-12-10, and a
           # rejected push loses that run's detail file with no trace in the public log. So a rejection is retried
           # onto the current tip instead of being reported and dropped - our file is its own path, so replaying
