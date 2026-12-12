@@ -232,6 +232,25 @@ jobs:
         # run impossible passed this gate: the same defect as a check that cannot fail, one level up. Same script as
         # bins.yml, so the two cannot disagree about what accounted for means.
         run: python3 scripts/guard_bins_discovery.py
+      - name: Coverage - every sha the page cites is a commit a fresh clone can fetch
+        id: citation-shas
+        # Static, seconds, no build, and it has to run in the gate. The coverage page cites a commit for every pass
+        # cell that names one, and a citation to a commit that exists only in the author's clone reads as evidence
+        # while being unreachable to everyone else - found on 2026-12-12, when the skill.rs row cited 653456079, a
+        # commit no ref on origin reaches. The checkout here is one commit deep, so every citation would look
+        # dangling; a blobless fetch of the history costs about eight megabytes and lets rev-parse and diff-tree
+        # resolve the cited shas without their file contents. Same script a lane can run locally.
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ ! -f scripts/check_citation_shas.py ]; then
+            echo "::error title=no citation guard::scripts/check_citation_shas.py is not in this checkout (${{ inputs.ref || 'main' }}), so no run at this ref can say whether the page's citations are reachable. Rebase onto a main that carries the guard."
+            exit 1
+          fi
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            fetch --quiet --filter=blob:none --unshallow origin \
+            || git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --quiet --filter=blob:none origin
+          python3 scripts/check_citation_shas.py
       - name: Docs - no conflict marker in any tracked document
         id: docs-markers
         # Static, under a second, no build. On 2026-12-10 six rebases of one branch left `>>>>>>> <sha> (subject)`
