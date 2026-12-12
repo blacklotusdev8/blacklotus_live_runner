@@ -433,7 +433,7 @@ jobs:
           grep -h 'test result' /tmp/libtests.plain | sed 's/finished in.*//'
           # THE VERDICT IS WRITTEN BEFORE ANYTHING ELSE CAN FAIL (2026-12-12). It used to be written at the end of the
           # step, after the name extractor, so a failure inside the extractor's own path would have left `libtests`
-          # unset - and the closing step reads `${libtests:-PASS}`, which turns an unset verdict into a green. It is
+          # unset - and the closing step read `${libtests:-PASS}`, which turned an unset verdict into a green. It is
           # written first here so no path out of this step can lose the red.
           echo "libtests=$([ $rc = 0 ] && echo PASS || echo FAIL)" >> "$GITHUB_ENV"
           if [ $rc -ne 0 ]; then
@@ -506,8 +506,13 @@ jobs:
             echo "- trigger: ${{ github.event_name }}"
           } >> "$GITHUB_STEP_SUMMARY"
           # bin-tests SKIP means the bin is not in this tree, which is a pass; anything else that is not PASS fails.
-          BT="${bintests:-PASS}"; [ "$BT" = SKIP ] && BT=PASS
-          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-PASS}" != PASS ] || [ "${integrationtests:-PASS}" != PASS ] || [ "$BT" != PASS ]; then
+          # AN UNSET VERDICT IS A RED (2026-12-12). These read `${var:-PASS}` until today, so a suite that never ran,
+          # died before writing its value, or was skipped arrived at this line as a green - the same vacuous green as a
+          # bin that prints nothing, one layer up in the job itself, and it had been there the whole time. `SKIP` stays
+          # a pass because classify_change names it as one for a documentation-only tree; anything else, including an
+          # empty value, has to be PASS to pass.
+          BT="${bintests:-FAIL}"; [ "$BT" = SKIP ] && BT=PASS
+          if [ "${check:-FAIL}" != PASS ] || [ "${libtests:-FAIL}" != PASS ] || [ "${integrationtests:-FAIL}" != PASS ] || [ "$BT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
             # 2026-12-10: this line used to say "does not compile, or its lib tests fail, or its bin tests fail" whatever
             # had actually failed. Run 48493848683 failed on the bins discovery guard and the annotation named three
