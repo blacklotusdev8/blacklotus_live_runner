@@ -661,8 +661,15 @@ jobs:
             t0=$(date +%s)
             # CQ2_SERVER_LOG_OUT: the server's own stdout, one file per bin, so this job can publish it. The log used to
             # live only in the mktemp data dir e2e_local.sh deletes, and the artifact step below never ran on a red.
-            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" CQ2_SERVER_LOG_OUT="$OUT/$slug.server.txt" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout -k 60 2400 bash scripts/e2e_local.sh "$bin" $args > "$OUT/$slug.txt" 2>&1
-            rc=$?
+            # TEE, NOT A PLAIN REDIRECT (2026-12-13). The bin's stdout used to go only to $OUT/$slug.txt, which is
+            # uploaded by a later step - so a bin that HUNG hid its own evidence: two runs on 2026-12-13 sat here for
+            # 22 minutes with an empty job log and a file nobody could read until the step returned, and the same
+            # binary finished in 70 s locally. Streaming it costs nothing and makes the next hang readable straight
+            # from the job log. PIPESTATUS is what keeps the verdict honest: the pipeline's own status is tee's, so a
+            # `rc=$?` after the pipe would read 0 for every failing bin. Tested under `bash -e`: the pipeline does not
+            # abort the step and PIPESTATUS[0] carries the child's code.
+            env CQ2_SEED="$SEED" GAUCHO_RNG_SEED="$SEED" CQ2_SERVER_LOG_OUT="$OUT/$slug.server.txt" $envs ${BIN_ENV:-} PROFILE=release PORT=$((5816 + n*10)) PREPARE="$prep" timeout -k 60 2400 bash scripts/e2e_local.sh "$bin" $args 2>&1 | tee "$OUT/$slug.txt"
+            rc=${PIPESTATUS[0]}
             el=$(( $(date +%s) - t0 ))
             # WHICH OF THE TWO ENDED THE BIN. `timeout` without -k sends TERM and then waits for the child, so a child
             # that ignores it keeps both alive: on the 2026-12-11 cancelled run the cleanup killed `timeout` (pid
