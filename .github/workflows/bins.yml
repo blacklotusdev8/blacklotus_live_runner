@@ -592,7 +592,7 @@ jobs:
           }
           { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} dispatch started $(date -u +%FT%TZ) run ${GITHUB_RUN_ID}"
             echo "bins: ${ONLY:-every line of scripts/e2e_device_free.txt}"
-            echo "naming: results/bins-<sha>-<bin>-<config>.txt (the config segment is `default` when no BIN_ENV is set and `cfg-<12>` when the env string is too long to be a name), published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
+            echo "naming: results/bins-<sha>-<bin>-<config>.txt (the config segment is \`default\` when no BIN_ENV is set and \`cfg-<12>\` when the env string is too long to be a name), published as each bin finishes; a bin on more than one row of scripts/e2e_device_free.txt is named <bin>-r<line> so both runs survive; a name containing 'unknown' carries no sha - the run could not resolve one, either because it died before the step that exports it or because it was dispatched before 584371c - so a result in that file cannot be attributed to a tree"
           } > "$CI/$STATUS"
           ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
