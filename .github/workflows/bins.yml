@@ -1,4 +1,5 @@
 name: bins
+run-name: bins ${{ inputs.ref }}${{ inputs.note && format(' | {0}', inputs.note) || '' }}
 # Runs the device-free e2e bins (scripts/e2e_device_free.txt of the private repo) against prepared servers.
 # check.yml only compiles bins; this is the job that executes them. One release build, then one fresh server per bin.
 # Every bin runs SEEDED (2026-12-10): CQ2_SEED is derived from the sha, the bin and its row, printed as a "seed:" line,
@@ -91,6 +92,10 @@ on:
         description: "Build here even when ci-bins has an asset for this sha. Required by any lane that needs a build measurement: a run that downloaded an asset measures nothing about the build."
         type: boolean
         default: false
+      note:
+        description: "Optional: why this dispatch exists, e.g. 'landing 629bb1639' or 're-cut after the row guard'. Carried in the run name so the runs list says it without opening the run"
+        type: string
+        default: ""
       contains:
         description: "Optional: space-separated full shas of the fixes this run claims to measure. For each, the run asks the API whether the commit is an ancestor of the tree it checked out (the checkout is shallow, so git cannot answer) and prints [ANCESTRY] in-tree yes|NO into the log and the run summary - so a run that measured a tree without the fix says so itself instead of reading as a failed fix. A named commit that is not in the tree STOPS the run before any bin."
         type: string
