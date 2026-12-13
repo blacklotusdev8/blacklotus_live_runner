@@ -107,7 +107,7 @@ jobs:
             fi
           done
           if [ -z "$BASE" ]; then
-            echo "no gated sha among the last 10 is an ancestor of $MAIN, so there is no gate on this line of history to compare from - main's head is ungated either way"
+            echo "no gated sha among the 10 newest is an ancestor of $MAIN, so this run cannot name what arrived after the last gate on main's line - the verdict above does not depend on that list"
           fi
           echo "::error title=main moved without a gate::main is $MAIN and no successful check-only run names it at its own sha - main's head is ungated"
 
