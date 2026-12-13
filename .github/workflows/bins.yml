@@ -815,6 +815,12 @@ jobs:
               echo "verdict: $bin is $st from $WHY_ST and printed $f fail-line(s) as well - the two disagree, read the file"
             fi
             echo "$st bin $bin exit $rc arms $ARMS from $ARMS_FROM scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
+            # THE BIN'S OWN VERDICT IS KEPT FOR THE REPUBLISH STEP. The end-of-run step rewrites this same path from
+            # /tmp/bins, and it only knows the RUN's result - so it used to head a per-bin file with the run's verdict
+            # and throw this one away (see the note at that loop). The verdict word goes to a side file the republish
+            # can read, keyed by the bin name it derives from /tmp/bins/<bin>.txt.
+            mkdir -p /tmp/bins-status
+            printf '%s\n' "$st" > "/tmp/bins-status/$bin"
             { echo "sha $SHA fmt 2 bin $bin exit $rc status $st arms $ARMS arms-from $ARMS_FROM scored unmeasured $u voidcells $vc pass-lines $p fail-lines $f prepare $prep${why:+ reason $why}"
               echo "run ${GITHUB_RUN_ID} finished $(date -u +%FT%TZ)"
               cat "$OUT/$slug.txt"
@@ -982,7 +988,7 @@ jobs:
           # is not part of the file: a file copied out of the branch, or the plain "latest" name, could not say which
           # run produced it, and on 2026-12-11 the audit of greens had to fall back on the per-run .status.txt to
           # attribute anything. Now every file answers that itself, and MODE says whether it built or unpacked.
-          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
+          { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} run-result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
             for f in /tmp/bins/*.txt; do
               # No bin files at all is a run that never reached a bin (no asset, a guard failure). Without this the
               # loop runs once on the literal glob and the file reads "== *.txt  line(s)", which looks like a parser
@@ -1003,7 +1009,16 @@ jobs:
             [ -e "$f" ] || continue
             b=$(basename "$f" .txt)
             bslug=$(printf '%s' "$b" | tr -cs 'A-Za-z0-9._-' '_' | sed -E 's/^_+//; s/_+$//')
-            { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
+            # THE HEADER SAYS THE BIN'S VERDICT, AND THE RUN'S AS A SECOND NAMED FIELD (2026-12-13). It used to say
+            # only `result <run verdict>`, so run 49114069046 - eleven bins green on their own tallies, exactly one
+            # actually red (gaucho-e2e-ww-line, no tally) - headed all eleven green bins' files "result FAIL". A
+            # person opening the wr-status file read FAIL above seven PASS lines, and a sweep reading headers would
+            # have carried eleven false reds. `result` is now this bin's verdict, so a reader that anchors on
+            # `result PASS|FAIL` gets the bin's answer; `run-result` keeps the run's, because a file has to be able
+            # to say both. Where no bin verdict was recorded (a run that never reached a bin: NO-ASSET, SETUP, VOID)
+            # `result` falls back to the run's, which is the only verdict such a file has.
+            BINVERDICT=$(head -1 "/tmp/bins-status/$b" 2>/dev/null)
+            { echo "sha $SHA${CQ2_UNSTAMPED:+ UNSTAMPED} result ${BINVERDICT:-${result:-unknown}} run-result ${result:-unknown} run ${GITHUB_RUN_ID} mode ${MODE:-unknown} $(date -u +%FT%TZ)"
               echo "bin $b (one bin of the dispatch's only=\"${ONLY:-all}\")"
               cat "$f"; } > "results/bins-$SHA-$bslug-${CFG}.txt"
             cp "results/bins-$SHA-$bslug-${CFG}.txt" "results/bins-$SHA-$bslug-${CFG}-run${GITHUB_RUN_ID}-${MODE}.txt"
