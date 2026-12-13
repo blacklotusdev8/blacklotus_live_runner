@@ -602,6 +602,18 @@ jobs:
           fi
           echo "BUILD exit $B"
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
+          # The stamp, written by the tree that was just built. A force_build run compiles the bins itself, and until
+          # now it published nothing saying which tree they came from: the publish step below found no usable stamp,
+          # refused to pack (the guard working as designed), and the sha stayed expensive forever because a later run
+          # could never be handed a stamped asset. Same call build.yml makes at its own build step, in the same shell.
+          if [ "${CQ2_PREBUILT:-0}" != "1" ]; then
+            if [ -x scripts/build_stamp.sh ]; then
+              CQ2_BUILD_STAMP_BY="bins workflow run ${GITHUB_RUN_ID:-?} (${GITHUB_WORKFLOW:-?})" \
+                scripts/build_stamp.sh write release || echo "::warning title=stamp::build_stamp.sh write failed - the asset will carry no usable stamp"
+            else
+              echo "::warning title=stamp::this tree has no scripts/build_stamp.sh, so the asset carries only built_from"
+            fi
+          fi
           # Publish-on-build: a run that paid the release build leaves the binaries behind for every later run at this
           # sha. Without this, the 22.7 minutes buys one run: 6fe7536d was built here on 2026-12-10 and thrown away.
           [ "${CQ2_PREBUILT:-0}" = "1" ] || echo "CQ2_BUILT_HERE=1" >> "$GITHUB_ENV"
