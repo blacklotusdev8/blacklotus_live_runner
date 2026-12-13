@@ -1,6 +1,6 @@
 name: check-only
 # the ref in the run name makes a fast check attributable from outside, the same way build and check are
-run-name: check-only ${{ inputs.ref || 'main' }}
+run-name: check-only ${{ inputs.ref || 'main' }}${{ inputs.note && format(' | {0}', inputs.note) || '' }}
 # A compile gate a lane can afford to run before it pays for a build: cargo check over every target, no release
 # build, no linking of the bins, no emulator, no asset publishing, nothing written to the private repo.
 #
