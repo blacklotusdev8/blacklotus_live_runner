@@ -504,6 +504,34 @@ jobs:
                 exit 0;;
             esac
           done
+          # THE GRACE (2026-12-13). The wait above is a race against the build it dispatched, and on 2026-12-13 it
+          # lost that race by ONE SECOND: the wing lane's asset bins-b556e09ed018fa1142ab5922db81fb5c5a7a03d4.tgz was
+          # uploaded at 12:50:08Z and this step's last look was at 12:50:07Z, so the same sha was compiled twice - once
+          # by build run 49108702291 and again on the runner - and the lane waited an extra half hour for nothing.
+          # A single re-list would be a coin flip against that margin, so this polls for a short grace instead: five
+          # looks thirty seconds apart, each re-reading the release and the build run's own conclusion, and it falls
+          # through to a full build only when neither says anything is coming. Two minutes is cheap against a 22-30
+          # minute duplicate build. Do not shrink this to one look.
+          grace=0
+          while :; do
+            rc=0; fetch_prebuilt || rc=$?
+            WHY=$(why "$rc")
+            if [ "$rc" = "0" ]; then
+              echo "case: the grace poll found the asset ${grace}s after the ${BUILD_WAIT_SECONDS}s window closed - bins-$SHA.tgz is on the release; restored, no local build"
+              echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            read -r brid bstatus bconcl <<< "$(build_state)"
+            case "${bstatus:-unknown}/${bconcl:--}" in
+              completed/failure|completed/cancelled|completed/timed_out|completed/startup_failure)
+                echo "::warning title=build failed::the build for $SHA ended $bconcl and published no asset - fix that build (build.yml, ref $SHA); compiling it here so the lane still runs"
+                echo "CQ2_PREBUILT=0" >> "$GITHUB_ENV"
+                exit 0;;
+            esac
+            [ "$grace" -ge 120 ] && break
+            echo "  case: grace poll ${grace}s of 120s after the ${BUILD_WAIT_SECONDS}s window; build run ${brid:-unknown} is ${bstatus:-unknown}/${bconcl:--}"
+            sleep 30; grace=$((grace+30))
+          done
           # A failed fetch no longer kills the lane. This step used to exit 1 here and step 10 was gated behind it, so
           # one bad asset lookup skipped the compile and the job died - which is how four lanes burned two hours
           # tonight reading as "the runner is starved". Step 10 stamps CQ2_BUILD_SHA into the binary it compiles, so a
