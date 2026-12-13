@@ -4,20 +4,31 @@ name: main-drift
 # main instead - seventeen commits from one, four from another - and nothing noticed for hours, because "main is a
 # gated sha" was a thing a person checked by hand at the moment they happened to look. This is that check on a clock.
 #
-# It reads the private repo's main, reads the private sha of the most recent successful check-only run (that run's own
-# name carries it: `run-name: check-only ${{ inputs.ref }}`), and fails loudly when they differ, naming the commits
-# that moved main without a gate. A guard nobody runs is not a guard, so it runs on a schedule and on demand.
+# THE VERDICT IS ONE QUESTION: does a successful check-only run's own name carry main's head sha? If yes, main is
+# gated and this guard is green. If no, main moved without a gate and this guard is red.
+#
+# It used to ask a different question - "is main the newest successful check-only run on record" - and on 2026-12-14
+# that read main as drifted when it was gated: another lane gated its OWN branch (0acb46272, run 49163642342, success)
+# after main's own gate (c9c3f28f3, run 49151791845, success), so the newest success was a branch sha, and the guard
+# called sixteen commits on main ungated - including the six that do have a green naming them. A lane gating a branch
+# must never read as drift on main; that is why the question is about main's sha and not about ordering.
+#
+# What this guard still cannot see, stated plainly: a rebase re-cuts shas, so a lane that gated a branch sha and then
+# rebased onto newer main publishes commits with no gate of their own, and this guard reports them as drift even
+# though the content was gated before the rebase. That direction is a wrong answer, not a missed one, and the fix for
+# it is the lane's (re-cut, re-gate, then push) - not a wider window here.
+#
+# Two proof switches, because a guard nobody has watched fail is a guard nobody knows works:
+#   proof_head  read this sha as main's head, for one run only; main itself is untouched. Point it at a sha whose only
+#               check-only run is red and the guard must still report drift - that is the failing arm.
+#   (the green arm needs no switch: fire it on a real head that carries a green, and it must say main IS gated.)
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
-      assume_gated:
-        description: "Proof switch: pretend this sha was the last gated one, so the guard can be watched failing"
-        type: string
-        default: ""
       proof_head:
-        description: "Proof switch: treat this sha as main's head, so the repair dispatch can be watched on a head that has no gate yet. Never set this on a real fire - it does not change main, it only changes what the guard reads."
+        description: "Proof switch: treat this sha as main's head, so the failing arm can be watched on a sha that has no gate of its own. Never set this on a real fire - it does not change main, it only changes what the guard reads."
         type: string
         default: ""
 permissions:
@@ -29,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Compare the private repo's main against the last gated sha
+      - name: Is main's own head gated?
         env:
           PRIV_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           # The runs API needs this token in the environment: $GITHUB_TOKEN is not exported to a step by default, and an
@@ -51,34 +62,54 @@ jobs:
             exit 1
           fi
 
-          GATED="${{ inputs.assume_gated }}"
-          if [ -z "$GATED" ]; then
-            RUNS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-              "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?status=success&per_page=30")
-            if ! printf '%s' "$RUNS" | jq -e '.workflow_runs' > /dev/null 2>&1; then
-              echo "::error title=drift check blind::the runs API did not return workflow_runs (auth or rate limit): $(printf '%s' "$RUNS" | head -c 200)"
-              exit 1
-            fi
-            # The title is "check-only <sha>"; scan takes the sha itself. Taking the whole title read as a drift on the
-            # guard's second run (2026-12-10), which is the harmless direction of failure but still a wrong answer.
-            GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "") | scan("[0-9a-f]{40}")] | (.[0] // "")')
+          # The gated set: the sha each successful check-only run carries in its own name. Newest first, deduplicated,
+          # so the first entry that is an ancestor of main is also the most recent gate on main's line of history.
+          RUNS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?status=success&per_page=100")
+          if ! printf '%s' "$RUNS" | jq -e '.workflow_runs' > /dev/null 2>&1; then
+            echo "::error title=drift check blind::the runs API did not return workflow_runs (auth or rate limit): $(printf '%s' "$RUNS" | head -c 200)"
+            exit 1
           fi
-          echo "last gated:  ${GATED:-none found}"
-
+          # The title is "check-only <sha>", sometimes with a note after it; scan takes the sha itself. Taking the whole
+          # title read as a drift on the guard's second run (2026-12-10), which is the harmless direction of failure but
+          # still a wrong answer.
+          GATED=$(printf '%s' "$RUNS" \
+            | jq -r '[.workflow_runs[] | (.display_title // "") | scan("[0-9a-f]{40}")] | reduce .[] as $s ([]; if index($s) then . else . + [$s] end) | .[]')
           if [ -z "$GATED" ]; then
             echo "::error title=no gated sha on record::no successful check-only run carries a 40-hex ref in its name, so there is no gated sha to compare main against - treat every commit as ungated until one does"
             exit 1
           fi
-          if [ "$GATED" = "$MAIN" ]; then
-            echo "main IS the last gated sha: $MAIN"
+
+          # THE VERDICT. Not "is main the newest gate", which any lane's branch gate can falsify: "does a green run
+          # name main's own head". One grep, and the answer is the same whether main's gate is the newest one or forty
+          # runs old.
+          if printf '%s\n' "$GATED" | grep -qx "$MAIN"; then
+            echo "main IS gated at its own sha: $MAIN"
+            echo "  $(printf '%s\n' "$GATED" | wc -l) gated sha(s) on record in the last 100 successes; main's own gate is one of them, so a lane gating its own branch is not drift"
             exit 0
           fi
 
-          echo "DRIFT: main is $MAIN and the last gated sha is $GATED"
-          CMP=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/compare/$GATED...$MAIN")
-          printf '%s' "$CMP" | jq -r '.commits[]? | "  \(.sha[0:8]) \(.commit.author.name) \(.commit.message | split("\n")[0])"'
-          N=$(printf '%s' "$CMP" | jq -r '.commits | length // 0')
-          echo "::error title=main moved without a gate::main is $MAIN; the last gated sha is $GATED; $N commit(s) between them were pushed without a green check-only at their own sha - see the list above"
+          echo "DRIFT: main is $MAIN and no successful check-only run names it at its own sha"
+          # The commit list is evidence for a person, not the verdict. Base it on the newest gated sha that is a proper
+          # ancestor of main, so the list reads "what arrived after the last gate on this line of history". Ten lookups
+          # at most, so a bad window cannot turn this step into a rate-limit red.
+          BASE=""
+          for cand in $(printf '%s\n' "$GATED" | head -10); do
+            CMP=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/compare/$cand...$MAIN")
+            BEHIND=$(printf '%s' "$CMP" | jq -r '.behind_by // -1')
+            AHEAD=$(printf '%s' "$CMP" | jq -r '.ahead_by // -1')
+            if [ "$BEHIND" = "0" ] && [ "$AHEAD" != "-1" ] && [ "$AHEAD" -gt 0 ] 2>/dev/null; then
+              BASE="$cand"
+              echo "commits after the last gate on this history ($BASE):"
+              printf '%s' "$CMP" | jq -r '.commits[]? | "  \(.sha[0:8]) \(.commit.author.name) \(.commit.message | split("\n")[0])"'
+              echo "$AHEAD commit(s) between the last gated sha and main"
+              break
+            fi
+          done
+          if [ -z "$BASE" ]; then
+            echo "no gated sha among the last 10 is an ancestor of $MAIN, so there is no gate on this line of history to compare from - main's head is ungated either way"
+          fi
+          echo "::error title=main moved without a gate::main is $MAIN and no successful check-only run names it at its own sha - main's head is ungated"
 
           # The repair, not just the report. A red light nobody acts on leaves main ungated until a person notices, and
           # the whole reason this guard exists is that a person noticing is what failed on 2026-12-10. So on drift the
