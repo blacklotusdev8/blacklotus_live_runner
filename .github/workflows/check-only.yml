@@ -155,9 +155,11 @@ jobs:
         # because it needs no compiler and should fail in seconds, not after a build.
         run: |
           set -u
-          # gen_seven_day_goal.py is deliberately not here: it reads /tmp/sevenday_goals.txt, a scratch input that is
-          # not in the tree, so it cannot be checked from a clean checkout.
-          GEN="scripts/gen_class_grants.py scripts/gen_learn_levels.py scripts/gen_magic_fly.py scripts/gen_reborn_deltas.py scripts/gen_skill_rows.py scripts/gen_gm_commands.py"
+          # Every generator in the tree, including gen_seven_day_goal.py: it read /tmp/sevenday_goals.txt until
+          # 2026-12-14, a scratch input that is not in the tree, so it could not be checked from a clean checkout and was
+          # left out of this list. It now reads the client's own luauires_en.dat.txt and fails loudly if that table's key
+          # shape changes (210 texts expected), which is what lets it run here.
+          GEN="scripts/gen_class_grants.py scripts/gen_learn_levels.py scripts/gen_magic_fly.py scripts/gen_reborn_deltas.py scripts/gen_skill_rows.py scripts/gen_gm_commands.py scripts/gen_seven_day_goal.py"
           # The coverage page's headline and its "Today:" sentence are counted from the tables under them. --sync-headline
           # writes them; the audit's disagreement check then reads what the generator wrote. A check that only runs after
           # a hand-typed number has landed is how that headline drifted a lane behind its own table twice on 2026-12-10,
