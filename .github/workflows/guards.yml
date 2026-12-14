@@ -23,8 +23,14 @@ on:
         description: "Branch, tag or full 40-character sha of the private server repo"
         type: string
         default: main
+      drift_proof_head:
+        description: "Proof switch: treat this sha as private main's head for the gate check, so the failing arm can be watched. Never set this on a real fire - it does not change main, it only changes what the check reads, and it dispatches no repair."
+        type: string
+        default: ""
 permissions:
+  # actions: write, because when main is found ungated this run dispatches main-drift, which owns the repair.
   contents: read
+  actions: write
 # A newer push makes an older guard run's answer stale, and nothing here writes anything.
 concurrency:
   group: guards-${{ inputs.ref || 'main' }}
@@ -79,3 +85,60 @@ jobs:
         run: |
           test -f scripts/check_e2e_arms.py || { echo "::error title=missing guard::scripts/check_e2e_arms.py is not in this checkout"; exit 1; }
           python3 scripts/check_e2e_arms.py
+      # main moves only by a gated fast-forward: a green check-only at that exact sha, matched by name. main-drift checks
+      # that on a cron, but the cron on this repo fires about three times a day (three fires in the forty hours to
+      # 2026-12-14), and the thing it guards against happens at push time. So the same verdict runs here too, on every
+      # push to this repo: does a successful check-only run's own name carry private main's head sha? The question names
+      # main's own sha, never "is main the newest gate", because any lane gating its own branch can move the newest
+      # success off main, and that is not drift (2026-12-14, run 49176193115 read exactly that as drift).
+      #
+      # This step does not repair anything itself. On drift it dispatches main-drift, which owns the repair - it gates
+      # main's head and prints the commits that arrived without one - and then fails, so the push that found the drift is
+      # the push that reports it. One implementation of the repair, one place it is recorded.
+      - name: Private main carries a green gate at its own head
+        env:
+          PRIV_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          API=https://api.github.com
+          PRIV=blacklotusdev8/blacklotus_conquer
+          MAIN=$(curl -s -H "Authorization: Bearer $PRIV_TOKEN" "$API/repos/$PRIV/commits/main" | jq -r '.sha // empty')
+          if [ -z "$MAIN" ]; then
+            echo "::error title=drift check blind::could not read the private repo's main - this is not a pass"
+            exit 1
+          fi
+          PROOF="${{ inputs.drift_proof_head }}"
+          if [ -n "$PROOF" ]; then
+            echo "drift_proof_head set: reading $PROOF as main's head for this run only (main itself is untouched, and this run dispatches no repair)"
+            MAIN="$PROOF"
+          fi
+          echo "private main: $MAIN"
+          RUNS=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "$API/repos/$GITHUB_REPOSITORY/actions/workflows/check-only.yml/runs?status=success&per_page=100")
+          if ! printf '%s' "$RUNS" | jq -e '.workflow_runs' > /dev/null 2>&1; then
+            echo "::error title=drift check blind::the runs API did not return workflow_runs (auth or rate limit): $(printf '%s' "$RUNS" | head -c 200)"
+            exit 1
+          fi
+          GATED=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[] | (.display_title // "") | scan("[0-9a-f]{40}")] | .[]')
+          if [ -z "$GATED" ]; then
+            echo "::error title=no gated sha on record::no successful check-only run carries a 40-hex ref in its name - treat every commit as ungated until one does"
+            exit 1
+          fi
+          if printf '%s\n' "$GATED" | grep -qx "$MAIN"; then
+            echo "main is gated at its own sha: $MAIN"
+            exit 0
+          fi
+          echo "::error title=main moved without a gate::main is $MAIN and no successful check-only run names it at its own sha - main-drift owns the repair"
+          if [ -n "$PROOF" ]; then
+            echo "proof run: no repair dispatched, because the detector is what is under test here"
+            exit 1
+          fi
+          D=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$API/repos/$GITHUB_REPOSITORY/actions/workflows/main-drift.yml/dispatches" \
+            -d '{"ref":"main"}' -w '%{http_code}' -o /dev/null)
+          echo "dispatched main-drift, which will gate main's head and print what arrived without a gate (http $D)"
+          if [ "$D" != "204" ]; then
+            echo "::error title=repair not dispatched::main-drift answered http $D - the ungated head has no repair on its way"
+          fi
+          exit 1
