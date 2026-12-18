@@ -48,7 +48,7 @@ on:
         description: "Free opencode model ids, comma-separated; the first that answers is used"
         required: false
         type: string
-        default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/mimo-v2.6-flash-free,opencode/flint-v1.1-free
+        default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free
       agent:
         description: "opencode agent: build edits files, plan only reads"
         required: false
@@ -74,7 +74,7 @@ concurrency:
 env:
   TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
-  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/mimo-v2.6-flash-free,opencode/flint-v1.1-free' }}
+  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
   REQUEST: ${{ inputs.request || github.event.client_payload.request }}
   OPENCODE_VERSION: "2.6.4"
@@ -210,6 +210,8 @@ jobs:
           IFS=',' read -ra MODELS <<< "$MODEL"
           rc=1
           USED=""
+          : > "$RUNNER_TEMP/attempts.txt"
+          WAIT_MIN=""
           for m in "${MODELS[@]}"; do
             m="$(printf '%s' "$m" | tr -d ' ')"
             [ -z "$m" ] && continue
@@ -223,17 +225,28 @@ jobs:
               --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
             rc=$?
-            if [ "$rc" = "0" ]; then USED="$m"; break; fi
+            if [ "$rc" = "0" ]; then
+              USED="$m"
+              echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"
+              break
+            fi
+            # The wait the gateway asked for, in minutes, so the summary can say it as a number of minutes
+            # rather than as a 429. retryAfterMs is the field opencode puts on a free-limit error.
+            MS=$(grep -o '"retryAfterMs":[0-9]*' "$RUNNER_TEMP/agent.ndjson" "$RUNNER_TEMP/agent.err" 2>/dev/null | head -1 | cut -d: -f2)
+            if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
             # A free-tier refusal is not a failure of the request: it is this model's pool being empty, and
             # the next id may answer. Anything else stops here rather than burning through the list.
             if grep -qE 'FreeUsageLimitError|free-limit|rate_limit|429' "$RUNNER_TEMP/agent.err" "$RUNNER_TEMP/agent.ndjson" 2>/dev/null; then
-              echo "$m refused with a free-usage limit; trying the next model"
+              echo "$m refused with a free-usage limit (wait ~${WAIT_MIN:-?} min); trying the next model"
+              echo "$m|quota|${WAIT_MIN:-}" >> "$RUNNER_TEMP/attempts.txt"
               continue
             fi
             echo "$m failed with exit $rc (not a rate limit); stopping"
+            echo "$m|failed|" >> "$RUNNER_TEMP/attempts.txt"
             break
           done
           echo "model_used=$USED" >> "$GITHUB_OUTPUT"
+          echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "agent exit $rc, model ${USED:-none}"
           jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null \
@@ -297,8 +310,26 @@ jobs:
         env:
           PR_URL: ${{ steps.pr.outputs.pr }}
           MODEL_USED: ${{ steps.agent.outputs.model_used }}
+          WAIT_MIN: ${{ steps.agent.outputs.wait_min }}
+          RC: ${{ steps.agent.outputs.rc }}
         run: |
           {
+            # The first thing on the page is the answer to "did it work", in the words a person would use,
+            # because a 429 retry-after is a fault message and this is a quota.
+            if [ "${RC}" != "0" ]; then
+              if [ -n "${WAIT_MIN}" ]; then
+                echo "### The free quota is used up for now - nothing of your code was changed"
+                echo ""
+                echo "No free model would answer this run. The free tier runs dry for a while, so this is a"
+                echo "wait, not a fault in the code. Try again in about ${WAIT_MIN} minutes."
+                echo ""
+                echo "الحصة المجانية خلصت مؤقتًا. مفيش أي تغيير حصل في الكود. جرّب تاني بعد حوالي ${WAIT_MIN} دقيقة."
+                echo ""
+              else
+                echo "### The agent stopped before finishing - see the log"
+                echo ""
+              fi
+            fi
             echo "## opencode-agent - ${TARGET_REPO} @ ${BASE_REF}"
             echo ""
             echo "| | |"
@@ -310,6 +341,12 @@ jobs:
             echo "| base commit | \`${BASE_SHA:-unknown}\` |"
             echo "| branch | \`${BRANCH}\` |"
             echo "| pull request | ${PR_URL:-none} |"
+            echo ""
+            echo "### Models tried, in order"
+            echo ""
+            echo "| model | result | wait |"
+            echo "|---|---|---|"
+            awk -F'|' '{print "| `" $1 "` | " $2 " | " ($3==""?"":$3" min") " |"}' "$RUNNER_TEMP/attempts.txt" 2>/dev/null || echo "| none | - | - |"
             echo ""
             echo "### What the agent said"
             echo ""
