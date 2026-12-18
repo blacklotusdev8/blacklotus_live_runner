@@ -172,10 +172,20 @@ jobs:
           yes | "$SDK" --licenses > /dev/null || true
           "$SDK" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
             "emulator" "system-images;android-34;google_apis;x86_64" > /dev/null
+          # avdmanager writes the AVD where the emulator looks only if ANDROID_AVD_HOME says so. On this image
+          # it did not, and the emulator then failed with "Unknown AVD name [ci]" while the step sat on adb for
+          # five minutes (2026-12-18). The ini check below is the part that makes that failure immediate.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$AVD" create avd -n ci -k "system-images;android-34;google_apis;x86_64" \
-            --device "pixel_6" --force > /dev/null
+            --device "pixel_6" --force
+          if [ ! -f "$ANDROID_AVD_HOME/ci.ini" ]; then
+            echo "::error title=AVD not created::avdmanager did not write ci.ini to $ANDROID_AVD_HOME"
+            ls -la "$ANDROID_AVD_HOME" || true
+            exit 1
+          fi
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
-            -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -no-snapshot -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device || {
             echo "::error title=emulator did not attach::adb never saw a device"; tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 60); do
