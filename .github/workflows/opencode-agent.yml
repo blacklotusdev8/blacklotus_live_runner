@@ -3,20 +3,27 @@ name: opencode-agent
 #
 # Why this exists: Actions is not a live terminal. There is no session to sit in front of. A run is a job:
 # it checks the private repo out at a ref, gives the agent a request, and the job ends. What survives the job
-# is what git holds - a branch and a pull request - plus the run's own summary page. That is the shape this
-# workflow implements, and it is the only shape that survives a runner being destroyed at the end of the job.
+# is what git holds - a branch and a pull request - plus the run's own summary page.
 #
 # Public-repo rule holds: no server code lives in this repo. The private tree is pulled at run time with
-# PRIVATE_REPO_TOKEN, exactly the way check-only.yml and build.yml do it, because Actions on the private repo
-# are blocked over billing for this account.
+# PRIVATE_REPO_TOKEN, the way check-only.yml and build.yml do it, because Actions on the private repo are
+# blocked over billing for this account.
 #
-# Model: the opencode provider's free models need no key and no account. `opencode models` lists them; the
-# list rotates, so the model is an input and not a constant. Chosen 2026-12-18: opencode/deepseek-v4.1-flash-free.
+# Model: the opencode provider's free models need no key and no account. Their limits are per model, dynamic
+# and unpublished (upstream issue 55816: maintainers say the number shifts with capacity), and a model can
+# answer 429 FreeUsageLimitError for over an hour. Measured 2026-12-18: deepseek-v4.1-flash-free refused a
+# runner at 20:13Z while nemotron-3.5-super-vl-free answered on the next run. So `model` takes a
+# comma-separated list and the run walks it, instead of one id that can take the whole dispatch down.
+#
+# Pinned, and why: @opencode/cli@2.6.4 is the version whose flags this file was written against (verified
+# 2026-12-18: run --standalone --auto --format json, serve --hostname/--port, pair --remote --yes);
+# @mobilenext/mobile-mcp@1.0.23 is the mobile MCP server, pinned so an upstream release cannot change what a
+# dispatch does. Bump them here, in one place, after checking the flags still exist.
 #
 # Two ways in:
 #   - the Actions tab "Run workflow" button, from any browser including a phone;
-#   - repository_dispatch (type opencode-request) with client_payload {request, repo, ref, model, agent},
-#     which is what a Telegram bot or any script calls.
+#   - repository_dispatch (type opencode-request) with client_payload {request, repo, ref, model, agent,
+#     android}, which is what a Telegram bot or any script calls.
 on:
   workflow_dispatch:
     inputs:
@@ -38,15 +45,20 @@ on:
         type: string
         default: main
       model:
-        description: "Free opencode model id (see opencode models)"
+        description: "Free opencode model ids, comma-separated; the first that answers is used"
         required: false
         type: string
-        default: opencode/deepseek-v4.1-flash-free
+        default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/mimo-v2.6-flash-free,opencode/flint-v1.1-free
       agent:
         description: "opencode agent: build edits files, plan only reads"
         required: false
         type: string
         default: build
+      android:
+        description: "Install the Android SDK, boot an emulator and attach the mobile MCP server (~6 min)"
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [opencode-request]
 
@@ -62,15 +74,18 @@ concurrency:
 env:
   TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
-  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free' }}
+  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/mimo-v2.6-flash-free,opencode/flint-v1.1-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
   REQUEST: ${{ inputs.request || github.event.client_payload.request }}
+  OPENCODE_VERSION: "2.6.4"
+  MOBILE_MCP_VERSION: "1.0.23"
 
 jobs:
   agent:
     runs-on: ubuntu-latest
-    # 90 min: a cold toolchain install plus a real edit fits well inside this; an e2e Android build is the
-    # case that needs more, and that belongs in its own dispatch, not in a request that also edits code.
+    # 90 min. A cold toolchain install plus a real edit is minutes; with android: true add ~6 minutes for
+    # the SDK, the AVD and the boot. An e2e APK build with a real test run is the case that needs more, and
+    # that belongs in its own dispatch - one request should either edit code or exercise a device, not both.
     timeout-minutes: 90
     steps:
       - name: Checkout the private repo
@@ -98,8 +113,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install opencode
-        run: npm install --global @opencode/cli
+      - name: Install opencode (pinned)
+        run: npm install --global "@opencode/cli@${OPENCODE_VERSION}"
 
       # Every run starts on a clean image, so anything the agent needs beyond the stock toolchain has to be
       # installed here. The hook is a file in the repo, not a field in this workflow: it is versioned with the
@@ -130,24 +145,88 @@ jobs:
             opencode-agent-${{ hashFiles('.opencode/ci-setup.sh') }}-
 
       # Only needed when the request drives an emulator. Same recipe as apk.yml in this repo.
-      - name: Enable KVM (for an emulator, if the request uses one)
+      - name: Enable KVM
+        if: inputs.android || github.event.client_payload.android == 'true'
         continue-on-error: true
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run the agent
+      # The Android capability, scripted here so no agent has to discover it: SDK packages, an AVD, a booted
+      # headless emulator, and the mobile MCP server that drives it over adb. Versions are pinned above.
+      # android-34 / build-tools 34.0.0 / pixel_6 match what build-1126.yml and apk.yml already use here.
+      - name: Android SDK, emulator and mobile MCP
+        if: inputs.android || github.event.client_payload.android == 'true'
+        run: |
+          set -e
+          echo "ANDROID_USED=yes" >> "$GITHUB_ENV"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          AVD="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+            "emulator" "system-images;android-34;google_apis;x86_64" > /dev/null
+          echo no | "$AVD" create avd -n ci -k "system-images;android-34;google_apis;x86_64" \
+            --device "pixel_6" --force > /dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for i in $(seq 1 60); do
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              echo "emulator booted after ~$((i*5))s"; break
+            fi
+            sleep 5
+          done
+          "$ANDROID_HOME/platform-tools/adb" devices
+          # The MCP server, in the global config rather than the repo: it is part of this workflow's
+          # environment, not of his code, and a local MCP server is launched by opencode itself.
+          mkdir -p ~/.config/opencode
+          cat > ~/.config/opencode/opencode.json <<JSON
+          {
+            "\$schema": "https://opencode.ai/config.json",
+            "mcp": {
+              "servers": {
+                "mobile": {
+                  "type": "local",
+                  "command": ["npx", "-y", "@mobilenext/mobile-mcp@${MOBILE_MCP_VERSION}"]
+                }
+              }
+            }
+          }
+          JSON
+          echo "mobile MCP configured: @mobilenext/mobile-mcp@${MOBILE_MCP_VERSION}"
+
+      - name: Run the agent, walking the model list
         id: agent
         run: |
           set +e
-          opencode run --standalone --auto --archived \
-            --model "$MODEL" --agent "$AGENT" --format json "$REQUEST" \
-            > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
-          rc=$?
+          IFS=',' read -ra MODELS <<< "$MODEL"
+          rc=1
+          USED=""
+          for m in "${MODELS[@]}"; do
+            m="$(printf '%s' "$m" | tr -d ' ')"
+            [ -z "$m" ] && continue
+            echo "--- trying $m"
+            opencode run --standalone --auto --archived \
+              --model "$m" --agent "$AGENT" --format json "$REQUEST" \
+              > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
+            rc=$?
+            if [ "$rc" = "0" ]; then USED="$m"; break; fi
+            # A free-tier refusal is not a failure of the request: it is this model's pool being empty, and
+            # the next id may answer. Anything else stops here rather than burning through the list.
+            if grep -qE 'FreeUsageLimitError|free-limit|rate_limit|429' "$RUNNER_TEMP/agent.err" "$RUNNER_TEMP/agent.ndjson" 2>/dev/null; then
+              echo "$m refused with a free-usage limit; trying the next model"
+              continue
+            fi
+            echo "$m failed with exit $rc (not a rate limit); stopping"
+            break
+          done
+          echo "model_used=$USED" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          echo "agent exit $rc"
-          # The last assistant text, which is the summary a person reads. NDJSON events, one per line.
+          echo "agent exit $rc, model ${USED:-none}"
           jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null \
             | tail -c 4000 > "$RUNNER_TEMP/agent.txt" || true
           if [ "$rc" != "0" ]; then
@@ -172,12 +251,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add -A
-          # The lesson this repo already paid for (2026-12-10): a stale tree with `git add -A` recorded 26
-          # deletions and reached main. A branch makes that reviewable, and this count refuses the obvious case.
           DEL=$(git diff --cached --diff-filter=D --name-only | wc -l)
           if [ "$DEL" -gt 5 ]; then
-            echo "::error title=too many deletions::this run would delete $DEL paths; refusing to push. Nothing was written."
-            git diff --cached --diff-filter=D --name-only | head -20
+            echo "::error title=too many deletions::this run would delete $DEL paths; refusing to push."
             exit 1
           fi
           git commit -q -m "agent: $(printf '%s' "$REQUEST" | head -c 60)"
@@ -204,6 +280,7 @@ jobs:
         if: always()
         env:
           PR_URL: ${{ steps.pr.outputs.pr }}
+          MODEL_USED: ${{ steps.agent.outputs.model_used }}
         run: |
           {
             echo "## opencode-agent - ${TARGET_REPO} @ ${BASE_REF}"
@@ -211,8 +288,9 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| request | $(printf '%s' "$REQUEST" | head -c 200 | tr '\n' ' ') |"
-            echo "| model | \`${MODEL}\` |"
+            echo "| model | \`${MODEL_USED:-none answered}\` |"
             echo "| agent | \`${AGENT}\` |"
+            echo "| android | ${ANDROID_USED:-no} |"
             echo "| base commit | \`${BASE_SHA:-unknown}\` |"
             echo "| branch | \`${BRANCH}\` |"
             echo "| pull request | ${PR_URL:-none} |"
@@ -238,10 +316,11 @@ jobs:
           path: |
             ${{ runner.temp }}/agent.ndjson
             ${{ runner.temp }}/agent.err
+            ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
 
       - name: Fail the run if the agent failed
         if: steps.agent.outputs.rc != '0'
         run: |
-          echo "::error title=agent failed::opencode exited ${{ steps.agent.outputs.rc }} - see the artifact and the stderr tail in the log"
+          echo "::error title=agent failed::opencode exited ${{ steps.agent.outputs.rc }} - see the artifact and the log"
           exit 1
