@@ -468,6 +468,9 @@ jobs:
               # summary name this step instead of leaving a reader to find it.
               echo "::error title=failing test not named::the lib suite reported failures and the extractor produced no name. The failure section of the log follows; this step now fails rather than reporting a red it cannot name."
               sed -n '/^failures:/,$p' /tmp/libtests.plain | head -60
+              grep -n -i -E 'FAILED|panicked|error:|aborted|signal' /tmp/libtests.plain | head -40
+              echo "----- tail of the lib test log -----"
+              tail -60 /tmp/libtests.plain
               echo "----- end failing tests -----"
               exit 1
             fi
@@ -506,6 +509,9 @@ jobs:
             if [ ! -s /tmp/integrationfail.names ]; then
               echo "::error title=failing test not named::the integration suite reported failures and the extractor produced no name. The failure section of the log follows; this step now fails rather than reporting a red it cannot name."
               sed -n '/^failures:/,$p' /tmp/integrationtests.plain | head -60
+              grep -n -i -E 'FAILED|panicked|error:|aborted|signal' /tmp/integrationtests.plain | head -40
+              echo "----- tail of the integration test log -----"
+              tail -60 /tmp/integrationtests.plain
               echo "----- end failing tests -----"
               exit 1
             fi
