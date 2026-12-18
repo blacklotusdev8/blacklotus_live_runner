@@ -518,6 +518,34 @@ jobs:
             echo "----- end failing tests -----"
           fi
           exit 0
+      - name: Collect the captured test logs
+        # upload-artifact reads inside the workspace, so the files are copied in first. Both the raw and the converted
+        # integration log go up: if the converter ever drops a section, the raw one is the only thing that will say so.
+        if: always()
+        run: |
+          mkdir -p test-logs
+          for f in /tmp/integrationtests.log /tmp/integrationtests.plain /tmp/libtests.log /tmp/libtests.plain; do
+            [ -f "$f" ] && cp "$f" test-logs/ || true
+          done
+          for f in /tmp/bintest-*.log; do
+            [ -f "$f" ] && cp "$f" test-logs/ || true
+          done
+          ls -la test-logs | head -20
+
+      - name: Keep the captured test logs
+        id: test-logs
+        # On 2026-12-18 the integration suite failed with 2407 passed and 1 failed, the step printed its two markers with
+        # nothing between them, and the only copy of the captured output died with the runner - so the failing test could
+        # not be named from anything we still had. These files are the evidence for every red: upload them whatever the
+        # verdict, so the next one is downloaded rather than reconstructed.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ github.run_id }}
+          path: test-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Verdict
         id: verdict
         if: always()
