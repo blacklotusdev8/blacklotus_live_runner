@@ -214,8 +214,13 @@ jobs:
             m="$(printf '%s' "$m" | tr -d ' ')"
             [ -z "$m" ] && continue
             echo "--- trying $m"
+            # The report is part of the request, not an afterthought: the thing he reads on a phone is the
+            # agent's own last message, so the request asks for it in plain language, file by file, no diff.
+            FULL_REQUEST="$REQUEST
+
+            When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks."
             opencode run --standalone --auto --archived \
-              --model "$m" --agent "$AGENT" --format json "$REQUEST" \
+              --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
             rc=$?
             if [ "$rc" = "0" ]; then USED="$m"; break; fi
@@ -270,8 +275,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
-          printf 'Request:\n\n%s\n\nRun: %s/%s/actions/runs/%s\n' \
-            "$REQUEST" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/pr-body.md"
+          {
+            echo "## What the agent did"
+            echo
+            head -c 4000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report text)"
+            echo
+            echo "---"
+            echo "Request: $REQUEST"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$RUNNER_TEMP/pr-body.md"
           if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
                --title "agent: $(printf '%s' "$REQUEST" | head -c 60)" \
                --body-file "$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr-url.txt" 2>&1; then
