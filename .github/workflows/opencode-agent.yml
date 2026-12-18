@@ -158,6 +158,9 @@ jobs:
       # android-34 / build-tools 34.0.0 / pixel_6 match what build-1126.yml and apk.yml already use here.
       - name: Android SDK, emulator and mobile MCP
         if: inputs.android || github.event.client_payload.android == 'true'
+        # A bounded step: the SDK download is minutes, and an emulator that never boots must fail the step
+        # rather than sit on adb until the 90-minute job limit.
+        timeout-minutes: 15
         run: |
           set -e
           echo "ANDROID_USED=yes" >> "$GITHUB_ENV"
@@ -173,7 +176,8 @@ jobs:
             --device "pixel_6" --force > /dev/null
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device || {
+            echo "::error title=emulator did not attach::adb never saw a device"; tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for i in $(seq 1 60); do
             if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
               echo "emulator booted after ~$((i*5))s"; break
