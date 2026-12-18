@@ -1,0 +1,247 @@
+name: opencode-agent
+# Ask a coding agent to do work on a private repo, from a phone.
+#
+# Why this exists: Actions is not a live terminal. There is no session to sit in front of. A run is a job:
+# it checks the private repo out at a ref, gives the agent a request, and the job ends. What survives the job
+# is what git holds - a branch and a pull request - plus the run's own summary page. That is the shape this
+# workflow implements, and it is the only shape that survives a runner being destroyed at the end of the job.
+#
+# Public-repo rule holds: no server code lives in this repo. The private tree is pulled at run time with
+# PRIVATE_REPO_TOKEN, exactly the way check-only.yml and build.yml do it, because Actions on the private repo
+# are blocked over billing for this account.
+#
+# Model: the opencode provider's free models need no key and no account. `opencode models` lists them; the
+# list rotates, so the model is an input and not a constant. Chosen 2026-12-18: opencode/deepseek-v4.1-flash-free.
+#
+# Two ways in:
+#   - the Actions tab "Run workflow" button, from any browser including a phone;
+#   - repository_dispatch (type opencode-request) with client_payload {request, repo, ref, model, agent},
+#     which is what a Telegram bot or any script calls.
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: "What to build or fix, in your own words"
+        required: true
+        type: string
+      repo:
+        description: "Private repo the agent works on"
+        required: false
+        type: choice
+        options:
+          - blacklotus_conquer
+          - talaby
+        default: blacklotus_conquer
+      ref:
+        description: "Base branch to start from"
+        required: false
+        type: string
+        default: main
+      model:
+        description: "Free opencode model id (see opencode models)"
+        required: false
+        type: string
+        default: opencode/deepseek-v4.1-flash-free
+      agent:
+        description: "opencode agent: build edits files, plan only reads"
+        required: false
+        type: string
+        default: build
+  repository_dispatch:
+    types: [opencode-request]
+
+# Nothing here writes to this repo. The private repo is written with PRIVATE_REPO_TOKEN, and only to a branch.
+permissions:
+  contents: read
+
+# One agent per repo at a time: two agents editing one tree at once produce a branch neither can review.
+concurrency:
+  group: opencode-agent-${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+  cancel-in-progress: false
+
+env:
+  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+  BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
+  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free' }}
+  AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
+  REQUEST: ${{ inputs.request || github.event.client_payload.request }}
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    # 90 min: a cold toolchain install plus a real edit fits well inside this; an e2e Android build is the
+    # case that needs more, and that belongs in its own dispatch, not in a request that also edits code.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout the private repo
+        uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+          ref: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          # The agent must not hold the token: a token in .git/config is a token in every `git remote -v`
+          # the agent can run. The push step passes it to git directly instead.
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Record the base commit and branch name
+        run: |
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "BRANCH=agent/${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          if [ -z "$REQUEST" ]; then
+            echo "::error title=no request::this dispatch carried no request text"
+            exit 1
+          fi
+          printf 'request: %s\n' "$REQUEST" | head -c 2000
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install opencode
+        run: npm install --global @opencode/cli
+
+      # Every run starts on a clean image, so anything the agent needs beyond the stock toolchain has to be
+      # installed here. The hook is a file in the repo, not a field in this workflow: it is versioned with the
+      # code it serves, it is reviewable, and changing it needs no edit here. Without it the agent gets the
+      # stock ubuntu-latest image (build-essential, python3, node 22, java 17, Android SDK at
+      # /usr/local/lib/android/sdk) and nothing else.
+      - name: Setup hook from the repo (.opencode/ci-setup.sh)
+        run: |
+          if [ -f .opencode/ci-setup.sh ]; then
+            echo "running .opencode/ci-setup.sh"
+            bash .opencode/ci-setup.sh
+          else
+            echo "no .opencode/ci-setup.sh in this repo: stock image only"
+          fi
+
+      # A cached toolchain is what keeps a second request from paying the install again. The key carries the
+      # setup script's hash so a changed hook invalidates it, and the run id so a new cache can be saved.
+      - name: Cache what the setup hook installed
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.gradle
+            ~/.android
+            ~/.cache/opencode
+          key: opencode-agent-${{ hashFiles('.opencode/ci-setup.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            opencode-agent-${{ hashFiles('.opencode/ci-setup.sh') }}-
+
+      # Only needed when the request drives an emulator. Same recipe as apk.yml in this repo.
+      - name: Enable KVM (for an emulator, if the request uses one)
+        continue-on-error: true
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the agent
+        id: agent
+        run: |
+          set +e
+          opencode run --standalone --auto --archived \
+            --model "$MODEL" --agent "$AGENT" --format json "$REQUEST" \
+            > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "agent exit $rc"
+          # The last assistant text, which is the summary a person reads. NDJSON events, one per line.
+          jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null \
+            | tail -c 4000 > "$RUNNER_TEMP/agent.txt" || true
+          if [ "$rc" != "0" ]; then
+            echo "--- stderr tail"
+            tail -20 "$RUNNER_TEMP/agent.err" 2>/dev/null || true
+            echo "--- stdout tail"
+            tail -5 "$RUNNER_TEMP/agent.ndjson" 2>/dev/null || true
+          fi
+
+      - name: Push the work to a branch, never to main
+        id: push
+        if: steps.agent.outputs.rc == '0'
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "no changes on disk; nothing to push"
+            exit 0
+          fi
+          git config user.name "opencode-agent"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          # The lesson this repo already paid for (2026-12-10): a stale tree with `git add -A` recorded 26
+          # deletions and reached main. A branch makes that reviewable, and this count refuses the obvious case.
+          DEL=$(git diff --cached --diff-filter=D --name-only | wc -l)
+          if [ "$DEL" -gt 5 ]; then
+            echo "::error title=too many deletions::this run would delete $DEL paths; refusing to push. Nothing was written."
+            git diff --cached --diff-filter=D --name-only | head -20
+            exit 1
+          fi
+          git commit -q -m "agent: $(printf '%s' "$REQUEST" | head -c 60)"
+          git push "https://x-access-token:${TOKEN}@github.com/blacklotusdev8/${TARGET_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Open a pull request
+        id: pr
+        if: steps.push.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          printf 'Request:\n\n%s\n\nRun: %s/%s/actions/runs/%s\n' \
+            "$REQUEST" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/pr-body.md"
+          if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
+               --title "agent: $(printf '%s' "$REQUEST" | head -c 60)" \
+               --body-file "$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr-url.txt" 2>&1; then
+            echo "pr=$(cat "$RUNNER_TEMP/pr-url.txt")" >> "$GITHUB_OUTPUT"
+          else
+            echo "pr_error=$(tail -2 "$RUNNER_TEMP/pr-url.txt" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summary - what changed, readable without a diff
+        if: always()
+        env:
+          PR_URL: ${{ steps.pr.outputs.pr }}
+        run: |
+          {
+            echo "## opencode-agent - ${TARGET_REPO} @ ${BASE_REF}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| request | $(printf '%s' "$REQUEST" | head -c 200 | tr '\n' ' ') |"
+            echo "| model | \`${MODEL}\` |"
+            echo "| agent | \`${AGENT}\` |"
+            echo "| base commit | \`${BASE_SHA:-unknown}\` |"
+            echo "| branch | \`${BRANCH}\` |"
+            echo "| pull request | ${PR_URL:-none} |"
+            echo ""
+            echo "### What the agent said"
+            echo ""
+            echo '```'
+            head -c 3000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no text output)"
+            echo '```'
+            echo ""
+            echo "### Files changed"
+            echo ""
+            echo '```'
+            git diff --stat "${BASE_SHA:-HEAD}"..HEAD 2>/dev/null | tail -40 || echo "(nothing committed)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the run's own record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-agent-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/agent.ndjson
+            ${{ runner.temp }}/agent.err
+          if-no-files-found: ignore
+
+      - name: Fail the run if the agent failed
+        if: steps.agent.outputs.rc != '0'
+        run: |
+          echo "::error title=agent failed::opencode exited ${{ steps.agent.outputs.rc }} - see the artifact and the stderr tail in the log"
+          exit 1

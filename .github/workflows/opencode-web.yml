@@ -1,0 +1,137 @@
+name: opencode-web
+# A real browser session with the agent, running inside a GitHub Actions runner.
+#
+# This is the one shape where you can sit in front of the agent: opencode serves its web UI from the same
+# server that powers the TUI, and `opencode pair --remote` gives that server a public HTTPS address. The
+# session is a job, so it lives as long as the job does - GitHub caps a hosted job at 6 hours, and the
+# machine, its files and the session all die with it. Nothing is a service here. That is the trade: a real
+# interface, for hours at a time, at no cost, with no host to keep.
+#
+# Everything the session changes has to leave as git, so a final step commits and pushes whatever is still
+# uncommitted to a branch. Cancel the job or let it time out; the work still comes back.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Private repo to open the session in"
+        required: false
+        type: choice
+        options:
+          - blacklotus_conquer
+          - talaby
+        default: blacklotus_conquer
+      ref:
+        description: "Branch to start from"
+        required: false
+        type: string
+        default: main
+      model:
+        description: "Free opencode model id"
+        required: false
+        type: string
+        default: opencode/deepseek-v4.1-flash-free
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opencode-web-${{ inputs.repo || 'blacklotus_conquer' }}
+  cancel-in-progress: false
+
+env:
+  TARGET_REPO: ${{ inputs.repo || 'blacklotus_conquer' }}
+  BASE_REF: ${{ inputs.ref || 'main' }}
+  MODEL: ${{ inputs.model || 'opencode/deepseek-v4.1-flash-free' }}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    # 350 is the practical ceiling: a hosted job is killed at 360 minutes. Re-dispatch for another session.
+    timeout-minutes: 350
+    steps:
+      - name: Checkout the private repo
+        uses: actions/checkout@v4
+        with:
+          repository: blacklotusdev8/${{ inputs.repo || 'blacklotus_conquer' }}
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          # Kept here, unlike the agent workflow: this session is driven by hand, and a browser session that
+          # cannot commit or push is a session that loses its work when the runner dies.
+          persist-credentials: true
+          fetch-depth: 0
+
+      - name: Record the base commit and branch name
+        run: |
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "BRANCH=agent/web-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          git config user.name "opencode-web"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install opencode
+        run: npm install --global @opencode/cli
+
+      - name: Setup hook from the repo (.opencode/ci-setup.sh)
+        run: |
+          if [ -f .opencode/ci-setup.sh ]; then
+            echo "running .opencode/ci-setup.sh"
+            bash .opencode/ci-setup.sh
+          else
+            echo "no .opencode/ci-setup.sh in this repo: stock image only"
+          fi
+
+      - name: Enable KVM (for an emulator, if the session uses one)
+        continue-on-error: true
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # A pairing link signs one browser in, works once, and expires after five minutes. So the loop prints a
+      # fresh one every four minutes: click whichever is current. This step is the session - it stays alive
+      # until the job is cancelled or hits its timeout.
+      - name: Serve the web UI and print a fresh pairing link
+        env:
+          OPENCODE_PASSWORD: ${{ secrets.OPENCODE_PASSWORD }}
+        run: |
+          {
+            echo "## OpenCode web session - ${TARGET_REPO} @ ${BASE_REF}"
+            echo ""
+            echo "Click the newest link. Each one signs in one browser, once, and expires in 5 minutes."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          export OPENCODE_PASSWORD="${OPENCODE_PASSWORD:-$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)}"
+          echo "server password: set as OPENCODE_PASSWORD secret (or generated for this run)"
+          for i in $(seq 1 90); do
+            opencode pair --remote --yes > "$RUNNER_TEMP/pair.txt" 2>&1 || true
+            LINK=$(grep -o 'https://[^ ]*' "$RUNNER_TEMP/pair.txt" | head -1)
+            if [ -n "$LINK" ]; then
+              echo "- $(date -u +%H:%M)Z - $LINK" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- $(date -u +%H:%M)Z - pair failed: $(tail -3 "$RUNNER_TEMP/pair.txt" | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            sleep 240
+          done
+
+      - name: Keep whatever is still uncommitted
+        if: always()
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "working tree clean; nothing to keep"
+            exit 0
+          fi
+          git checkout -b "$BRANCH" 2>/dev/null || true
+          git add -A
+          DEL=$(git diff --cached --diff-filter=D --name-only | wc -l)
+          if [ "$DEL" -gt 5 ]; then
+            echo "::warning title=not pushed::$DEL paths would be deleted; leaving the tree uncommitted"
+            exit 0
+          fi
+          git commit -q -m "agent: web session ${GITHUB_RUN_ID}"
+          git push "https://x-access-token:${TOKEN}@github.com/blacklotusdev8/${TARGET_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          echo "kept on branch ${BRANCH}" >> "$GITHUB_STEP_SUMMARY"
