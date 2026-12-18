@@ -236,7 +236,11 @@ jobs:
             if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
             # A free-tier refusal is not a failure of the request: it is this model's pool being empty, and
             # the next id may answer. Anything else stops here rather than burning through the list.
-            if grep -qE 'FreeUsageLimitError|free-limit|rate_limit|429' "$RUNNER_TEMP/agent.err" "$RUNNER_TEMP/agent.ndjson" 2>/dev/null; then
+            # Any provider-side refusal moves on to the next id. The pattern is deliberately broad: a
+          # FreeUsageLimitError arrives inside an NDJSON error event whose shape has already changed once
+          # (2026-12-18, a run stopped at the first model because the narrow pattern missed it), and a
+          # request that the model genuinely cannot do does not fail the CLI at all.
+          if grep -qiE 'error|429|limit' "$RUNNER_TEMP/agent.err" "$RUNNER_TEMP/agent.ndjson" 2>/dev/null; then
               echo "$m refused with a free-usage limit (wait ~${WAIT_MIN:-?} min); trying the next model"
               echo "$m|quota|${WAIT_MIN:-}" >> "$RUNNER_TEMP/attempts.txt"
               continue
