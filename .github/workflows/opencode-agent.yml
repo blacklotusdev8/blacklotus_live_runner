@@ -309,6 +309,7 @@ jobs:
               && git add -f ci-logs/ >/dev/null 2>&1 && git commit -qm "run ${GITHUB_RUN_ID} (${TARGET_REPO})" \
               && git push -q origin HEAD:refs/heads/main ) || echo "sink push failed"
             echo "sink=blacklotusdev8/${SINK_REPO}:ci-logs/${GITHUB_RUN_ID}.log" >> "$GITHUB_OUTPUT"
+            echo "sink push rc: $?"
           else
             echo "sink clone failed"
           fi
@@ -373,6 +374,10 @@ jobs:
           CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/report" \
             -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$BODY")
           echo "panel: $CODE"
+          # The raw log lives with the panel (private, behind the login), because the work repo is public.
+          LOGBODY=$(jq -n --arg id "$PANEL_RUN" --arg log "$(tail -c 400000 "$RUNNER_TEMP/ci.log" 2>/dev/null)" '{id:$id,log:$log}')
+          LOGCODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/log" -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$LOGBODY")
+          echo "panel log: $LOGCODE"
 
       # The public summary carries metadata only: run id, model, status, and where the private output is.
       - name: Summary (metadata only)
