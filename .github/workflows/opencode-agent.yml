@@ -112,6 +112,8 @@ env:
 jobs:
   agent:
     runs-on: ubuntu-latest
+    # A stuck model call must not hold the queue: the job dies well before GitHub's default six hours.
+    timeout-minutes: 25
     timeout-minutes: 90
     steps:
       # A manual clone instead of actions/checkout: checkout prints the fetch, and the fetch of a private
@@ -273,9 +275,11 @@ jobs:
             : > "$RUNNER_TEMP/agent.ndjson"
             SESS_ARGS=()
             if [ -n "$SESSION_IN" ]; then SESS_ARGS=(--session "$SESSION_IN"); fi
-            opencode run --standalone --auto --archived "${SESS_ARGS[@]}" --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
+            timeout -k 10 420 opencode run --standalone --auto --archived "${SESS_ARGS[@]}" --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               2> "$RUNNER_TEMP/agent.err" | tee "$RUNNER_TEMP/agent.ndjson" | node "$RUNNER_TEMP/forward.js"
             rc=${PIPESTATUS[0]}
+            # 124 means that model hung and was killed; treat it as a refusal and try the next one.
+            if [ "$rc" = "124" ]; then echo "$m|timed out|" >> "$RUNNER_TEMP/attempts.txt"; fi
             if [ "$rc" = "0" ]; then USED="$m"; echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"; break; fi
             MS=$(grep -o '"retryAfterMs":[0-9]*' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | head -1 | cut -d: -f2)
             if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
