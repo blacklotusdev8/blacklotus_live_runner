@@ -83,14 +83,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          repository: blacklotusdev8/${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
-          ref: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
-          fetch-depth: 0
+      # A manual clone instead of actions/checkout: checkout prints the fetch, and the fetch of a private
+      # repo lists every branch and tag it sees - 1,010 branch lines and 393 tags in the first public run of
+      # this workflow. -q is the whole point of this step.
+      - name: Checkout (quiet)
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          set -e
+          git init -q .
+          git config user.name "opencode-agent"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/blacklotusdev8/${TARGET_REPO}.git"
+          git fetch -q origin "${BASE_REF}"
+          git checkout -q FETCH_HEAD
+          git remote remove origin
+          echo "checked out $(git rev-parse HEAD)"
 
       - name: Names
         run: |
