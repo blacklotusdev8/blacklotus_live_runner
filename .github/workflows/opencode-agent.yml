@@ -192,6 +192,10 @@ jobs:
 
       - name: Agent
         id: agent
+        env:
+          PANEL: ${{ vars.PANEL_URL }}
+          PANEL_SECRET: ${{ secrets.PANEL_SECRET }}
+          PANEL_RUN: ${{ inputs.panel_run || github.event.client_payload.panel_run }}
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
           set +e
@@ -200,14 +204,34 @@ jobs:
           IFS=',' read -ra MODELS <<< "$MODEL"
           rc=1; USED=""; WAIT_MIN=""
           : > "$RUNNER_TEMP/attempts.txt"
+          # Forwards the event stream to the panel as it runs, batched once a second. Nothing is printed.
+          cat > "$RUNNER_TEMP/forward.js" <<'JS'
+          const P=process.env.PANEL,S=process.env.PANEL_SECRET,R=process.env.PANEL_RUN;
+          const off=!P||!S||!R;
+          let buf=[],partial="",chain=Promise.resolve();
+          function flush(){
+            if(off||!buf.length)return;
+            const b=buf;buf=[];
+            const body=JSON.stringify({run:R,events:b});
+            chain=chain.then(function(){return fetch(P+"/events",{method:"POST",headers:{"content-type":"application/json","X-Panel-Secret":S},body:body})}).then(function(){}).catch(function(){});
+          }
+          process.stdin.setEncoding("utf8");
+          process.stdin.on("data",function(d){
+            partial+=d;let i;
+            while((i=partial.indexOf("\n"))>=0){const line=partial.slice(0,i);partial=partial.slice(i+1);if(line.trim()){buf.push(line);if(buf.length>=40)flush();}}
+          });
+          const iv=setInterval(flush,1000);
+          process.stdin.on("end",function(){if(partial.trim())buf.push(partial);clearInterval(iv);flush();chain.then(function(){setTimeout(function(){process.exit(0)},200)})});
+          JS
           for m in "${MODELS[@]}"; do
             m="$(printf '%s' "$m" | tr -d ' ')"
             [ -z "$m" ] && continue
             echo "--- $m"
             FULL_REQUEST="$(printf '%s\n\n%s' "$REQUEST" "When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks, no file contents, no credentials.")"
+            : > "$RUNNER_TEMP/agent.ndjson"
             opencode run --standalone --auto --archived --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
-              > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
-            rc=$?
+              2> "$RUNNER_TEMP/agent.err" | tee "$RUNNER_TEMP/agent.ndjson" | node "$RUNNER_TEMP/forward.js"
+            rc=${PIPESTATUS[0]}
             if [ "$rc" = "0" ]; then USED="$m"; echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"; break; fi
             MS=$(grep -o '"retryAfterMs":[0-9]*' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | head -1 | cut -d: -f2)
             if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
