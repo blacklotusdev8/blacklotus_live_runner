@@ -1,0 +1,45 @@
+name: db-probe
+# Answers one question without anyone seeing the connection string: can the server reach the Neon project that
+# CQ2_DATABASE_URL points at, and if not, is it quota, auth or network? Prints the host name only (never the
+# user, password or database name), one classification line, and a scrubbed tail of psql's own error.
+# Dispatched by hand, 2026-12-19, at the owner's request.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install psql
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Connect, classify, and print nothing secret
+        env:
+          CQ2_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set +e
+          python3 - <<'PY'
+          import os, urllib.parse
+          u = os.environ.get("CQ2_DATABASE_URL", "")
+          if not u:
+              print("DB PROBE: no-secret (NEON_DATABASE_URL is empty or unset for this repo)")
+              raise SystemExit(0)
+          p = urllib.parse.urlparse(u)
+          print(f"DB PROBE host: {p.hostname or 'unparsed'}")
+          print(f"DB PROBE database: {'set' if p.path.strip('/') else 'empty'}")
+          PY
+          out=$(PGCONNECT_TIMEOUT=20 PGCONNECT_TIMEOUT=20 psql "$CQ2_DATABASE_URL" -tAc 'select 1' 2>&1)
+          rc=$?
+          low=$(printf '%s' "$out" | tr 'A-Z' 'a-z')
+          cls=other
+          case "$low" in
+            *exceeded*|*quota*|*402*) cls=quota ;;
+            *password*|*authentication*|*"role "*|*pg_hba*) cls=auth ;;
+            *timeout*|*"could not translate"*|*"connection refused"*|*"network is unreachable"*|*"no route"*) cls=network ;;
+          esac
+          if [ "$rc" = 0 ] && [ "$out" = "1" ]; then cls=ok; fi
+          echo "DB PROBE: $cls (psql rc=$rc)"
+          if [ "$cls" != ok ]; then
+            printf '%s\n' "$out" | sed -E 's#(postgres|postgresql)://[^ ]*#\1://REDACTED#g' | head -4
+          fi
