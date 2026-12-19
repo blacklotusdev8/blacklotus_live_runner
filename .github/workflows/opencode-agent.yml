@@ -1,36 +1,22 @@
 name: opencode-agent
-# PUBLIC LOG BOUNDARY (2026-12-19). This repo is public, so every run page, log line and job summary here is
-# public too, and so is any artifact. A workflow in this repo must therefore never print the request, the
-# code, a diff, a file path from the target repo, or a credential - and must not check out private code at all
-# unless what it prints is already safe to publish. The default target is the public fixture repo
-# opencode-sandbox for that reason; pointing it at a private repo is a decision about exposure, not a setting.
-# A browser session against private code cannot live here at all: opencode-web.yml was deleted on 2026-12-19
-# because its pairing link was printed into a public log.
-# Ask a coding agent to do work on a private repo, from a phone.
+# A SILENT runner for private code. This repo is public, so every byte this workflow prints is published.
+# The design is therefore structural, not redacted: every step redirects its own stdout and stderr into
+# $RUNNER_TEMP/ci.log at the top, so the public log carries step names, pass/fail and exit codes and nothing
+# else. The report and the raw log are published privately instead - the report as the pull request body, the
+# log as ci-logs/<run id>.log committed on the same private branch. Nothing here has to be remembered or
+# cleaned up later, because no path in this workflow writes to stdout.
 #
-# Why this exists: Actions is not a live terminal. There is no session to sit in front of. A run is a job:
-# it checks the private repo out at a ref, gives the agent a request, and the job ends. What survives the job
-# is what git holds - a branch and a pull request - plus the run's own summary page.
+# What a reader of the public page still learns: that a run happened, when, how long it took, the target
+# repository's name, the model id, the branch name agent/<run id>, and whether it succeeded. No request text,
+# no report, no file name, no diff, no code.
 #
-# Public-repo rule holds: no server code lives in this repo. The private tree is pulled at run time with
-# PRIVATE_REPO_TOKEN, the way check-only.yml and build.yml do it, because Actions on the private repo are
-# blocked over billing for this account.
+# Why the private repo cannot host this itself: a probe run on blacklotus_conquer on 2026-12-19 failed with
+# "The job was not started because recent account payments have failed or your spending limit needs to be
+# increased." Hosted Actions are blocked there, which is why this workflow lives here and pulls the private
+# tree at run time with PRIVATE_REPO_TOKEN.
 #
-# Model: the opencode provider's free models need no key and no account. Their limits are per model, dynamic
-# and unpublished (upstream issue 55816: maintainers say the number shifts with capacity), and a model can
-# answer 429 FreeUsageLimitError for over an hour. Measured 2026-12-18: deepseek-v4.1-flash-free refused a
-# runner at 20:13Z while nemotron-3.5-super-vl-free answered on the next run. So `model` takes a
-# comma-separated list and the run walks it, instead of one id that can take the whole dispatch down.
-#
-# Pinned, and why: @opencode/cli@2.6.4 is the version whose flags this file was written against (verified
-# 2026-12-18: run --standalone --auto --format json, serve --hostname/--port, pair --remote --yes);
-# @mobilenext/mobile-mcp@1.0.23 is the mobile MCP server, pinned so an upstream release cannot change what a
-# dispatch does. Bump them here, in one place, after checking the flags still exist.
-#
-# Two ways in:
-#   - the Actions tab "Run workflow" button, from any browser including a phone;
-#   - repository_dispatch (type opencode-request) with client_payload {request, repo, ref, model, agent,
-#     android}, which is what a Telegram bot or any script calls.
+# Two ways in: the Actions "Run workflow" button, or repository_dispatch (opencode-request) with
+# client_payload {request, repo, ref, model, agent, android, telegram_chat}.
 on:
   workflow_dispatch:
     inputs:
@@ -39,7 +25,7 @@ on:
         required: true
         type: string
       repo:
-        description: "Private repo the agent works on"
+        description: "Repository the agent works on"
         required: false
         type: choice
         options:
@@ -63,18 +49,21 @@ on:
         type: string
         default: build
       android:
-        description: "Install the Android SDK, boot an emulator and attach the mobile MCP server (~6 min)"
+        description: "Install the Android SDK, boot an emulator and attach the mobile MCP server (~3 min)"
         required: false
         type: boolean
         default: false
+      telegram_chat:
+        description: "Telegram chat id to send the report to (leave empty for none)"
+        required: false
+        type: string
+        default: ""
   repository_dispatch:
     types: [opencode-request]
 
-# Nothing here writes to this repo. The private repo is written with PRIVATE_REPO_TOKEN, and only to a branch.
 permissions:
   contents: read
 
-# One agent per repo at a time: two agents editing one tree at once produce a branch neither can review.
 concurrency:
   group: opencode-agent-${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
   cancel-in-progress: false
@@ -82,67 +71,51 @@ concurrency:
 env:
   TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
-  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free' }}
+  MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
-  # The request is NOT in env on purpose: GitHub prints each step's env values into the log, which is public
-  # here. Steps that need it read it from $GITHUB_EVENT_PATH instead - the payload path is printed, the text is not.
   OPENCODE_VERSION: "2.6.4"
   MOBILE_MCP_VERSION: "1.0.23"
+  # The request is NOT in env: GitHub prints each step's env values into the log. Steps that need it read it
+  # from $GITHUB_EVENT_PATH, so the path is printed and the text never is.
 
 jobs:
   agent:
     runs-on: ubuntu-latest
-    # 90 min. A cold toolchain install plus a real edit is minutes; with android: true add ~6 minutes for
-    # the SDK, the AVD and the boot. An e2e APK build with a real test run is the case that needs more, and
-    # that belongs in its own dispatch - one request should either edit code or exercise a device, not both.
     timeout-minutes: 90
     steps:
-      - name: Checkout the private repo
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           repository: blacklotusdev8/${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          # The agent must not hold the token: a token in .git/config is a token in every `git remote -v`
-          # the agent can run. The push step passes it to git directly instead.
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Record the base commit and branch name
+      - name: Names
         run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "BRANCH=agent/${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
-          if [ -z "$REQUEST" ]; then
-            echo "::error title=no request::this dispatch carried no request text"
-            exit 1
-          fi
-          echo "request received: $(printf '%s' "$REQUEST" | wc -c) bytes (never the text: this log is public)"
+          if [ -z "$REQUEST" ]; then exit 1; fi
+          echo "request bytes: $(printf '%s' "$REQUEST" | wc -c)"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install opencode (pinned)
-        run: npm install --global "@opencode/cli@${OPENCODE_VERSION}"
-
-      # Every run starts on a clean image, so anything the agent needs beyond the stock toolchain has to be
-      # installed here. The hook is a file in the repo, not a field in this workflow: it is versioned with the
-      # code it serves, it is reviewable, and changing it needs no edit here. Without it the agent gets the
-      # stock ubuntu-latest image (build-essential, python3, node 22, java 17, Android SDK at
-      # /usr/local/lib/android/sdk) and nothing else.
-      - name: Setup hook from the repo (.opencode/ci-setup.sh)
+      - name: Install opencode
         run: |
-          if [ -f .opencode/ci-setup.sh ]; then
-            echo "running .opencode/ci-setup.sh"
-            bash .opencode/ci-setup.sh
-          else
-            echo "no .opencode/ci-setup.sh in this repo: stock image only"
-          fi
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          npm install --global "@opencode/cli@${OPENCODE_VERSION}"
 
-      # A cached toolchain is what keeps a second request from paying the install again. The key carries the
-      # setup script's hash so a changed hook invalidates it, and the run id so a new cache can be saved.
-      - name: Cache what the setup hook installed
+      - name: Setup hook
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          if [ -f .opencode/ci-setup.sh ]; then bash .opencode/ci-setup.sh; else echo "no setup hook"; fi
+
+      - name: Cache
         uses: actions/cache@v4
         with:
           path: |
@@ -154,217 +127,161 @@ jobs:
           restore-keys: |
             opencode-agent-${{ hashFiles('.opencode/ci-setup.sh') }}-
 
-      # Only needed when the request drives an emulator. Same recipe as apk.yml in this repo.
-      - name: Enable KVM
+      - name: KVM
         if: inputs.android || github.event.client_payload.android == 'true'
         continue-on-error: true
         run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The Android capability, scripted here so no agent has to discover it: SDK packages, an AVD, a booted
-      # headless emulator, and the mobile MCP server that drives it over adb. Versions are pinned above.
-      # android-34 / build-tools 34.0.0 / pixel_6 match what build-1126.yml and apk.yml already use here.
-      - name: Android SDK, emulator and mobile MCP
+      - name: Android and mobile MCP
         if: inputs.android || github.event.client_payload.android == 'true'
-        # A bounded step: the SDK download is minutes, and an emulator that never boots must fail the step
-        # rather than sit on adb until the 90-minute job limit.
         timeout-minutes: 15
         run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
           set -e
           echo "ANDROID_USED=yes" >> "$GITHUB_ENV"
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           AVD="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           yes | "$SDK" --licenses > /dev/null || true
           "$SDK" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
             "emulator" "system-images;android-34;google_apis;x86_64" > /dev/null
-          # avdmanager writes the AVD where the emulator looks only if ANDROID_AVD_HOME says so. On this image
-          # it did not, and the emulator then failed with "Unknown AVD name [ci]" while the step sat on adb for
-          # five minutes (2026-12-18). The ini check below is the part that makes that failure immediate.
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$AVD" create avd -n ci -k "system-images;android-34;google_apis;x86_64" \
-            --device "pixel_6" --force
-          if [ ! -f "$ANDROID_AVD_HOME/ci.ini" ]; then
-            echo "::error title=AVD not created::avdmanager did not write ci.ini to $ANDROID_AVD_HOME"
-            ls -la "$ANDROID_AVD_HOME" || true
-            exit 1
-          fi
+          echo no | "$AVD" create avd -n ci -k "system-images;android-34;google_apis;x86_64" --device "pixel_6" --force
+          if [ ! -f "$ANDROID_AVD_HOME/ci.ini" ]; then echo "AVD missing"; exit 1; fi
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
             -no-snapshot -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device || {
-            echo "::error title=emulator did not attach::adb never saw a device"; tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device || { echo "no device"; exit 1; }
           for i in $(seq 1 60); do
             if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              echo "emulator booted after ~$((i*5))s"; break
-            fi
+              echo "booted after ~$((i*5))s"; break; fi
             sleep 5
           done
           "$ANDROID_HOME/platform-tools/adb" devices
-          # The MCP server, in the global config rather than the repo: it is part of this workflow's
-          # environment, not of his code, and a local MCP server is launched by opencode itself.
           mkdir -p ~/.config/opencode
           cat > ~/.config/opencode/opencode.json <<JSON
           {
             "\$schema": "https://opencode.ai/config.json",
-            "mcp": {
-              "servers": {
-                "mobile": {
-                  "type": "local",
-                  "command": ["npx", "-y", "@mobilenext/mobile-mcp@${MOBILE_MCP_VERSION}"]
-                }
-              }
-            }
+            "mcp": { "servers": { "mobile": { "type": "local", "command": ["npx", "-y", "@mobilenext/mobile-mcp@${MOBILE_MCP_VERSION}"] } } }
           }
           JSON
-          echo "mobile MCP configured: @mobilenext/mobile-mcp@${MOBILE_MCP_VERSION}"
 
-      - name: Run the agent, walking the model list
+      - name: Agent
         id: agent
         run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
           set +e
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           IFS=',' read -ra MODELS <<< "$MODEL"
-          rc=1
-          USED=""
+          rc=1; USED=""; WAIT_MIN=""
           : > "$RUNNER_TEMP/attempts.txt"
-          WAIT_MIN=""
           for m in "${MODELS[@]}"; do
             m="$(printf '%s' "$m" | tr -d ' ')"
             [ -z "$m" ] && continue
-            echo "--- trying $m"
-            # The report is part of the request, not an afterthought: the thing he reads on a phone is the
-            # agent's own last message, so the request asks for it in plain language, file by file, no diff.
-            FULL_REQUEST="$REQUEST
-
-            When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks. This report is published on a public run page, so do not quote code, file contents, file paths, credentials or log lines in it."
-            opencode run --standalone --auto --archived \
-              --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
+            echo "--- $m"
+            FULL_REQUEST="$(printf '%s\n\n%s' "$REQUEST" "When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks, no file contents, no credentials.")"
+            opencode run --standalone --auto --archived --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
             rc=$?
-            if [ "$rc" = "0" ]; then
-              USED="$m"
-              echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"
-              break
-            fi
-            # The wait the gateway asked for, in minutes, so the summary can say it as a number of minutes
-            # rather than as a 429. retryAfterMs is the field opencode puts on a free-limit error.
-            MS=$(grep -o '"retryAfterMs":[0-9]*' "$RUNNER_TEMP/agent.ndjson" "$RUNNER_TEMP/agent.err" 2>/dev/null | head -1 | cut -d: -f2)
+            if [ "$rc" = "0" ]; then USED="$m"; echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"; break; fi
+            MS=$(grep -o '"retryAfterMs":[0-9]*' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | head -1 | cut -d: -f2)
             if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
-            # A free-tier refusal is not a failure of the request: it is this model's pool being empty, and
-            # the next id may answer. Anything else stops here rather than burning through the list.
-            # Any provider-side refusal moves on to the next id. The pattern is deliberately broad: a
-          # FreeUsageLimitError arrives inside an NDJSON error event whose shape has already changed once
-          # (2026-12-18, a run stopped at the first model because the narrow pattern missed it), and a
-          # request that the model genuinely cannot do does not fail the CLI at all.
-          if grep -qiE 'error|429|limit' "$RUNNER_TEMP/agent.err" "$RUNNER_TEMP/agent.ndjson" 2>/dev/null; then
-              echo "$m refused with a free-usage limit (wait ~${WAIT_MIN:-?} min); trying the next model"
-              echo "$m|quota|${WAIT_MIN:-}" >> "$RUNNER_TEMP/attempts.txt"
-              continue
-            fi
-            echo "$m failed with exit $rc (not a rate limit); stopping"
-            echo "$m|failed|" >> "$RUNNER_TEMP/attempts.txt"
-            break
+            echo "$m|refused|${WAIT_MIN:-}" >> "$RUNNER_TEMP/attempts.txt"
           done
           echo "model_used=$USED" >> "$GITHUB_OUTPUT"
-          echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          echo "agent exit $rc, model ${USED:-none}"
-          jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null \
-            | tail -c 4000 > "$RUNNER_TEMP/agent.txt" || true
-          if [ "$rc" != "0" ]; then
-            # Public log: name the error type and the model, never the prompt, the stderr body or the stream.
-            ERRKIND=$(grep -o '"type":"[a-z.-]*"' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | tail -1)
-            echo "agent failed: exit $rc, last error event ${ERRKIND:-unknown}"
-          fi
+          echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
+          jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | tail -c 6000 > "$RUNNER_TEMP/agent.txt" || true
 
-      - name: Push the work to a branch, never to main
-        id: push
-        if: steps.agent.outputs.rc == '0'
-        env:
-          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Publish privately
+        id: publish
+        if: always()
         run: |
-          set -e
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "no changes on disk; nothing to push"
-            exit 0
-          fi
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          set +e
+          TOKEN_PUSH="$TOKEN"
           git config user.name "opencode-agent"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The raw log travels with the work: ci-logs/<run id>.log on the same private branch. It is the only
+          # copy that exists, and it is private by construction because the branch is private.
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/ci.log" "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
+          cp "$RUNNER_TEMP/agent.txt" "ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
+          if [ -z "$(git status --porcelain)" ]; then echo "nothing to publish"; exit 0; fi
           git checkout -b "$BRANCH"
           git add -A
           DEL=$(git diff --cached --diff-filter=D --name-only | wc -l)
-          if [ "$DEL" -gt 5 ]; then
-            echo "::error title=too many deletions::this run would delete $DEL paths; refusing to push."
-            exit 1
-          fi
+          if [ "$DEL" -gt 5 ]; then echo "refusing: $DEL deletions"; exit 1; fi
           git commit -q -m "agent: run ${GITHUB_RUN_ID}"
-          git push "https://x-access-token:${TOKEN}@github.com/blacklotusdev8/${TARGET_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          git push "https://x-access-token:${TOKEN_PUSH}@github.com/blacklotusdev8/${TARGET_REPO}.git" "HEAD:refs/heads/${BRANCH}"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
-
-      - name: Open a pull request
-        id: pr
-        if: steps.push.outputs.branch != ''
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        run: |
-          # The pull request lives in the target repo, so this body is exactly as public as that repo. It gets
-          # the agent's prose report and the run link - never the request text, which is his.
           {
             echo "## What the agent did"
             echo
-            head -c 4000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report text)"
+            head -c 5000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report)"
             echo
             echo "---"
+            echo "Raw log: ci-logs/${GITHUB_RUN_ID}.log on this branch"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/pr-body.md"
           if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
-               --title "agent: run ${GITHUB_RUN_ID}" \
-               --body-file "$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr-url.txt" 2>&1; then
-            echo "pr=$(cat "$RUNNER_TEMP/pr-url.txt")" >> "$GITHUB_OUTPUT"
+               --title "agent: run ${GITHUB_RUN_ID}" --body-file "$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr.txt" 2>&1; then
+            echo "pr=$(cat "$RUNNER_TEMP/pr.txt")" >> "$GITHUB_OUTPUT"
           else
-            echo "pr_error=$(tail -2 "$RUNNER_TEMP/pr-url.txt" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+            echo "pr_error=1" >> "$GITHUB_OUTPUT"
           fi
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
 
-      # PUBLIC PAGE. This repo is public, so its run pages are public: anything printed here is readable by
-      # anyone, including the summary. So the summary carries the agent's prose report and nothing else - no
-      # request echo, no diffstat, no file paths, no file contents. The report itself is instructed above to
-      # describe changes in plain language without quoting code.
-      - name: Summary - the agent's report
+      # THE ONE PLACE TELEGRAM GOES. When he sends a bot token, store it as the Actions secret
+      # TELEGRAM_BOT_TOKEN and set telegram_chat on the dispatch (or paste the chat id into the Run workflow
+      # form). Nothing else changes: this step sends the report text and the run link, and it stays silent
+      # until the secret exists.
+      - name: Telegram (inactive until TELEGRAM_BOT_TOKEN exists)
+        if: always()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ inputs.telegram_chat || github.event.client_payload.telegram_chat }}
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then echo "telegram not configured"; exit 0; fi
+          MSG="$(printf '%s\n\n%s' "$(head -c 3500 "$RUNNER_TEMP/agent.txt" 2>/dev/null)" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")"
+          curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${MSG}" > /dev/null
+
+      # The public summary carries metadata only: run id, model, status, and where the private output is.
+      - name: Summary (metadata only)
         if: always()
         env:
           MODEL_USED: ${{ steps.agent.outputs.model_used }}
-          WAIT_MIN: ${{ steps.agent.outputs.wait_min }}
           RC: ${{ steps.agent.outputs.rc }}
+          WAIT_MIN: ${{ steps.agent.outputs.wait_min }}
+          PR_URL: ${{ steps.publish.outputs.pr }}
         run: |
           {
-            if [ "${RC}" != "0" ]; then
-              if [ -n "${WAIT_MIN}" ]; then
-                echo "### The free quota is used up for now - nothing of your code was changed"
-                echo ""
-                echo "No free model would answer this run. The free tier runs dry for a while, so this is a"
-                echo "wait, not a fault in the code. Try again in about ${WAIT_MIN} minutes."
-                echo ""
-                echo "الحصة المجانية خلصت مؤقتًا. مفيش أي تغيير حصل في الكود. جرّب تاني بعد حوالي ${WAIT_MIN} دقيقة."
-                echo ""
-              else
-                echo "### The agent stopped before finishing - see the run log"
-                echo ""
-              fi
+            echo "### run ${GITHUB_RUN_ID} - ${TARGET_REPO}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| result | $([ "${RC}" = "0" ] && echo ok || echo failed) |"
+            echo "| model | \`${MODEL_USED:-none answered}\` |"
+            echo "| branch | \`${BRANCH}\` |"
+            echo ""
+            if [ "${RC}" != "0" ] && [ -n "${WAIT_MIN}" ]; then
+              echo "The free quota is used up for now; nothing of your code was changed. Try again in about ${WAIT_MIN} minutes."
+              echo ""
+              echo "الحصة المجانية خلصت مؤقتًا. مفيش أي تغيير حصل في الكود. جرّب تاني بعد حوالي ${WAIT_MIN} دقيقة."
+              echo ""
             fi
-            echo "## Report"
-            echo ""
-            head -c 3000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report text)"
-            echo ""
-            echo "_Model: \`${MODEL_USED:-none answered}\`_"
+            echo "The report and the raw log are on the private branch \`${BRANCH}\` (ci-logs/${GITHUB_RUN_ID}.log) and in its pull request."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail the run if the agent failed
+      - name: Fail if the agent failed
         if: steps.agent.outputs.rc != '0'
-        run: |
-          echo "::error title=agent failed::opencode exited ${{ steps.agent.outputs.rc }} - see the artifact and the log"
-          exit 1
+        run: exit 1
