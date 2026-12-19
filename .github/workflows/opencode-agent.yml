@@ -58,6 +58,16 @@ on:
         required: false
         type: string
         default: ""
+      panel_run:
+        description: "Run id from the panel (leave empty when starting from GitHub)"
+        required: false
+        type: string
+        default: ""
+      panel_url:
+        description: "Panel base URL for the report POST (leave empty when starting from GitHub)"
+        required: false
+        type: string
+        default: ""
   repository_dispatch:
     types: [opencode-request]
 
@@ -266,6 +276,31 @@ jobs:
         env:
           TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+      # Posts the outcome to the private panel. Silent on purpose: the request, the report and any error go in
+      # the body of an authenticated POST, never to the public log or summary. Inactive until PANEL_SECRET exists.
+      - name: Panel (inactive until PANEL_SECRET exists)
+        if: always()
+        env:
+          PANEL: ${{ vars.PANEL_URL }}
+          PANEL_SECRET: ${{ secrets.PANEL_SECRET }}
+          PANEL_RUN: ${{ inputs.panel_run || github.event.client_payload.panel_run }}
+          MODEL_USED: ${{ steps.agent.outputs.model_used }}
+          RC: ${{ steps.agent.outputs.rc }}
+          BRANCH_NAME: ${{ env.BRANCH }}
+          PR_URL: ${{ steps.publish.outputs.pr }}
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          if [ -z "$PANEL" ] || [ -z "$PANEL_SECRET" ] || [ -z "$PANEL_RUN" ]; then echo "panel not configured"; exit 0; fi
+          REQ=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
+          STATE=ok; [ "${RC}" = "0" ] || STATE=failed
+          BODY=$(jq -n --arg id "$PANEL_RUN" --arg req "$REQ" --arg model "${MODEL_USED:-}" --arg state "$STATE" \
+            --arg finished "$(date -u +%FT%TZ)" --arg report "$(cat "$RUNNER_TEMP/agent.txt" 2>/dev/null)" \
+            --arg branch "$BRANCH_NAME" --arg pr "$PR_URL" \
+            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr}')
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/report" \
+            -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$BODY")
+          echo "panel: $CODE"
 
       # The public summary carries metadata only: run id, model, status, and where the private output is.
       - name: Summary (metadata only)
