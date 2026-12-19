@@ -238,6 +238,8 @@ jobs:
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/ci.log" "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
           cp "$RUNNER_TEMP/agent.txt" "ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
+          # -f because this repo's .gitignore excludes *.log, which silently dropped the log the first time.
+          git add -f "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
           if [ -z "$(git status --porcelain)" ]; then echo "nothing to publish"; exit 0; fi
           git checkout -b "$BRANCH"
           git add -A
