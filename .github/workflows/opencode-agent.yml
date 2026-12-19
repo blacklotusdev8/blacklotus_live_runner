@@ -84,7 +84,8 @@ env:
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
-  REQUEST: ${{ inputs.request || github.event.client_payload.request }}
+  # The request is NOT in env on purpose: GitHub prints each step's env values into the log, which is public
+  # here. Steps that need it read it from $GITHUB_EVENT_PATH instead - the payload path is printed, the text is not.
   OPENCODE_VERSION: "2.6.4"
   MOBILE_MCP_VERSION: "1.0.23"
 
@@ -111,6 +112,7 @@ jobs:
         run: |
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "BRANCH=agent/${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
+          REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           if [ -z "$REQUEST" ]; then
             echo "::error title=no request::this dispatch carried no request text"
             exit 1
@@ -225,6 +227,7 @@ jobs:
         id: agent
         run: |
           set +e
+          REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           IFS=',' read -ra MODELS <<< "$MODEL"
           rc=1
           USED=""
