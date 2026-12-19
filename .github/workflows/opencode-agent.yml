@@ -195,6 +195,7 @@ jobs:
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
           set +e
+          START_EPOCH=$(date +%s)
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           IFS=',' read -ra MODELS <<< "$MODEL"
           rc=1; USED=""; WAIT_MIN=""
@@ -212,6 +213,8 @@ jobs:
             if [ -n "$MS" ]; then WAIT_MIN=$(( MS / 60000 )); fi
             echo "$m|refused|${WAIT_MIN:-}" >> "$RUNNER_TEMP/attempts.txt"
           done
+          echo "duration_s=$(( $(date +%s) - START_EPOCH ))" >> "$GITHUB_OUTPUT"
+          echo "ndjson_bytes=$(wc -c < "$RUNNER_TEMP/agent.ndjson" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
           echo "model_used=$USED" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
@@ -248,8 +251,12 @@ jobs:
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/ci.log" "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
           cp "$RUNNER_TEMP/agent.txt" "ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
+          # The full event stream, so a run too big for the panel still keeps every event here.
+          cp "$RUNNER_TEMP/agent.ndjson" "ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
+          echo "ndjson=ci-logs/${GITHUB_RUN_ID}.ndjson" >> "$GITHUB_OUTPUT"
           # -f because this repo's .gitignore excludes *.log, which silently dropped the log the first time.
           git add -f "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
+          git add -f "ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
           if [ -z "$(git status --porcelain)" ]; then echo "nothing to publish"; exit 0; fi
           git checkout -b "$BRANCH"
           git add -A
@@ -289,15 +296,24 @@ jobs:
           RC: ${{ steps.agent.outputs.rc }}
           BRANCH_NAME: ${{ env.BRANCH }}
           PR_URL: ${{ steps.publish.outputs.pr }}
+          NDJSON: ${{ steps.publish.outputs.ndjson }}
+          DURATION: ${{ steps.agent.outputs.duration_s }}
+          NBYTES: ${{ steps.agent.outputs.ndjson_bytes }}
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
           if [ -z "$PANEL" ] || [ -z "$PANEL_SECRET" ] || [ -z "$PANEL_RUN" ]; then echo "panel not configured"; exit 0; fi
           REQ=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           STATE=ok; [ "${RC}" = "0" ] || STATE=failed
+          # The transcript is capped before it leaves the runner; when it is cut, the full file stays on the
+          # private branch and the panel is told where. Only the byte count is ever echoed, never the content.
+          CAP=400000
+          if [ -f "$RUNNER_TEMP/agent.ndjson" ]; then head -c "$CAP" "$RUNNER_TEMP/agent.ndjson" > "$RUNNER_TEMP/tx.json" 2>/dev/null || true; else : > "$RUNNER_TEMP/tx.json"; fi
+          echo "transcript bytes sent: $(wc -c < "$RUNNER_TEMP/tx.json") of ${NBYTES:-0}"
           BODY=$(jq -n --arg id "$PANEL_RUN" --arg req "$REQ" --arg model "${MODEL_USED:-}" --arg state "$STATE" \
             --arg finished "$(date -u +%FT%TZ)" --arg report "$(cat "$RUNNER_TEMP/agent.txt" 2>/dev/null)" \
-            --arg branch "$BRANCH_NAME" --arg pr "$PR_URL" \
-            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr}')
+            --arg branch "$BRANCH_NAME" --arg pr "$PR_URL" --arg tx "$(cat "$RUNNER_TEMP/tx.json")" \
+            --arg txpath "${NDJSON:-}" --argjson dur "${DURATION:-0}" --argjson tbytes "${NBYTES:-0}" \
+            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr,transcript:$tx,transcript_path:$txpath,duration:$dur,transcript_bytes:$tbytes}')
           CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/report" \
             -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$BODY")
           echo "panel: $CODE"
