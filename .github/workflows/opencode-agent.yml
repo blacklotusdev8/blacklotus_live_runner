@@ -112,8 +112,6 @@ env:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    # A stuck model call must not hold the queue: the job dies well before GitHub's default six hours.
-    timeout-minutes: 25
     timeout-minutes: 90
     steps:
       # A manual clone instead of actions/checkout: checkout prints the fetch, and the fetch of a private
