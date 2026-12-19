@@ -29,7 +29,7 @@ on:
         required: false
         type: choice
         options:
-          - siacode-apps
+          - lotuscode-apps
           - opencode-sandbox
           - blacklotus_conquer
           - talaby
@@ -98,7 +98,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'siacode-apps' }}
+  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'lotuscode-apps' }}
   SINK_REPO: ${{ vars.SINK_REPO || 'siacode-logs' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free' }}
