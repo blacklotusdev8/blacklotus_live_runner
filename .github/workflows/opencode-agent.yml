@@ -44,6 +44,11 @@ on:
         required: false
         type: string
         default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free
+      context:
+        description: "Earlier turns of this conversation, sent with the message so the agent remembers them"
+        required: false
+        type: string
+        default: ""
       session:
         description: "opencode session id to continue (leave empty to start a new session)"
         required: false
@@ -133,6 +138,8 @@ jobs:
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "BRANCH=agent/${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
+          CONTEXT=$(jq -r '.inputs.context // .client_payload.context // ""' "$GITHUB_EVENT_PATH")
+          if [ -n "$CONTEXT" ]; then REQUEST=$(printf 'Earlier in this conversation:\n%s\nNew message from the user:\n%s' "$CONTEXT" "$REQUEST"); fi
           if [ -z "$REQUEST" ]; then exit 1; fi
           echo "request bytes: $(printf '%s' "$REQUEST" | wc -c)"
 
