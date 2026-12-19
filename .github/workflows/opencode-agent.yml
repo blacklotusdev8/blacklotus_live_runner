@@ -211,6 +211,22 @@ jobs:
           }
           JSON
 
+      # REA (reverse-engineer-anything) as a local MCP server. The config is written before the session starts,
+      # which is what the project's own note requires: an already-running session never picks up a new MCP
+      # server, so every run here is a new session created after this step.
+      - name: MCP rea
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          mkdir -p ~/.config/opencode
+          CFG="$HOME/.config/opencode/opencode.json"
+          if [ ! -f "$CFG" ]; then printf '%s' '{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{}}}' > "$CFG"; fi
+          jq '.mcp.servers.rea = {"type":"local","command":["rea-agents","mcp"]}' "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+          echo "config servers: $(jq -r '.mcp.servers|keys|join(",")' "$CFG")"
+          npm i -g rea-agents@latest >/dev/null 2>&1
+          echo "rea version: $(rea-agents --version 2>/dev/null | head -1)"
+          # Start it once and let it exit on EOF, so a broken install shows up here and not inside the session.
+          timeout 45 rea-agents mcp </dev/null >/dev/null 2>&1; echo "rea mcp start rc: $?"
+
       - name: Agent
         id: agent
         env:
