@@ -43,6 +43,14 @@ on:
         required: false
         type: string
         default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free
+      model_mode:
+        description: "auto walks the model list; exact uses only the model given above and fails if it refuses"
+        required: false
+        type: choice
+        options:
+          - auto
+          - exact
+        default: auto
       agent:
         description: "opencode agent: build edits files, plan only reads"
         required: false
@@ -83,6 +91,7 @@ env:
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
+  MODEL_MODE: ${{ inputs.model_mode || github.event.client_payload.model_mode || 'auto' }}
   OPENCODE_VERSION: "2.6.4"
   MOBILE_MCP_VERSION: "1.0.23"
   # The request is NOT in env: GitHub prints each step's env values into the log. Steps that need it read it
@@ -202,6 +211,8 @@ jobs:
           START_EPOCH=$(date +%s)
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
           IFS=',' read -ra MODELS <<< "$MODEL"
+          # A picked model is the only model: no silent substitution, a refusal fails the run.
+          if [ "${MODEL_MODE:-auto}" = "exact" ]; then MODELS=("$MODEL"); fi
           rc=1; USED=""; WAIT_MIN=""
           : > "$RUNNER_TEMP/attempts.txt"
           # Forwards the event stream to the panel as it runs, batched once a second. Nothing is printed.
