@@ -138,8 +138,6 @@ jobs:
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "BRANCH=agent/${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
-          CONTEXT=$(jq -r '.inputs.context // .client_payload.context // ""' "$GITHUB_EVENT_PATH")
-          if [ -n "$CONTEXT" ]; then REQUEST=$(printf 'Earlier in this conversation:\n%s\nNew message from the user:\n%s' "$CONTEXT" "$REQUEST"); fi
           if [ -z "$REQUEST" ]; then exit 1; fi
           echo "request bytes: $(printf '%s' "$REQUEST" | wc -c)"
 
@@ -225,6 +223,8 @@ jobs:
           set +e
           START_EPOCH=$(date +%s)
           REQUEST=$(jq -r '.inputs.request // .client_payload.request // ""' "$GITHUB_EVENT_PATH")
+          CONTEXT=$(jq -r '.inputs.context // .client_payload.context // ""' "$GITHUB_EVENT_PATH")
+          if [ -n "$CONTEXT" ]; then REQUEST=$(printf 'Earlier in this conversation:\n%s\nNew message from the user:\n%s' "$CONTEXT" "$REQUEST"); fi
           IFS=',' read -ra MODELS <<< "$MODEL"
           # A picked model is the only model: no silent substitution, a refusal fails the run.
           if [ "${MODEL_MODE:-auto}" = "exact" ]; then MODELS=("$MODEL"); fi
