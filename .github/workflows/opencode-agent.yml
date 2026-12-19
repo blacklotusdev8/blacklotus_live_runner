@@ -1,4 +1,11 @@
 name: opencode-agent
+# PUBLIC LOG BOUNDARY (2026-12-19). This repo is public, so every run page, log line and job summary here is
+# public too, and so is any artifact. A workflow in this repo must therefore never print the request, the
+# code, a diff, a file path from the target repo, or a credential - and must not check out private code at all
+# unless what it prints is already safe to publish. The default target is the public fixture repo
+# opencode-sandbox for that reason; pointing it at a private repo is a decision about exposure, not a setting.
+# A browser session against private code cannot live here at all: opencode-web.yml was deleted on 2026-12-19
+# because its pairing link was printed into a public log.
 # Ask a coding agent to do work on a private repo, from a phone.
 #
 # Why this exists: Actions is not a live terminal. There is no session to sit in front of. A run is a job:
@@ -36,9 +43,10 @@ on:
         required: false
         type: choice
         options:
+          - opencode-sandbox
           - blacklotus_conquer
           - talaby
-        default: blacklotus_conquer
+        default: opencode-sandbox
       ref:
         description: "Base branch to start from"
         required: false
@@ -68,11 +76,11 @@ permissions:
 
 # One agent per repo at a time: two agents editing one tree at once produce a branch neither can review.
 concurrency:
-  group: opencode-agent-${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+  group: opencode-agent-${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
   cancel-in-progress: false
 
 env:
-  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
@@ -91,7 +99,7 @@ jobs:
       - name: Checkout the private repo
         uses: actions/checkout@v4
         with:
-          repository: blacklotusdev8/${{ inputs.repo || github.event.client_payload.repo || 'blacklotus_conquer' }}
+          repository: blacklotusdev8/${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           # The agent must not hold the token: a token in .git/config is a token in every `git remote -v`
@@ -107,7 +115,7 @@ jobs:
             echo "::error title=no request::this dispatch carried no request text"
             exit 1
           fi
-          printf 'request: %s\n' "$REQUEST" | head -c 2000
+          echo "request received: $(printf '%s' "$REQUEST" | wc -c) bytes (never the text: this log is public)"
 
       - uses: actions/setup-node@v4
         with:
@@ -230,7 +238,7 @@ jobs:
             # agent's own last message, so the request asks for it in plain language, file by file, no diff.
             FULL_REQUEST="$REQUEST
 
-            When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks."
+            When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks. This report is published on a public run page, so do not quote code, file contents, file paths, credentials or log lines in it."
             opencode run --standalone --auto --archived \
               --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               > "$RUNNER_TEMP/agent.ndjson" 2> "$RUNNER_TEMP/agent.err"
@@ -266,10 +274,9 @@ jobs:
           jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null \
             | tail -c 4000 > "$RUNNER_TEMP/agent.txt" || true
           if [ "$rc" != "0" ]; then
-            echo "--- stderr tail"
-            tail -20 "$RUNNER_TEMP/agent.err" 2>/dev/null || true
-            echo "--- stdout tail"
-            tail -5 "$RUNNER_TEMP/agent.ndjson" 2>/dev/null || true
+            # Public log: name the error type and the model, never the prompt, the stderr body or the stream.
+            ERRKIND=$(grep -o '"type":"[a-z.-]*"' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | tail -1)
+            echo "agent failed: exit $rc, last error event ${ERRKIND:-unknown}"
           fi
 
       - name: Push the work to a branch, never to main
@@ -292,7 +299,7 @@ jobs:
             echo "::error title=too many deletions::this run would delete $DEL paths; refusing to push."
             exit 1
           fi
-          git commit -q -m "agent: $(printf '%s' "$REQUEST" | head -c 60)"
+          git commit -q -m "agent: run ${GITHUB_RUN_ID}"
           git push "https://x-access-token:${TOKEN}@github.com/blacklotusdev8/${TARGET_REPO}.git" "HEAD:refs/heads/${BRANCH}"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
 
@@ -302,34 +309,36 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
+          # The pull request lives in the target repo, so this body is exactly as public as that repo. It gets
+          # the agent's prose report and the run link - never the request text, which is his.
           {
             echo "## What the agent did"
             echo
             head -c 4000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report text)"
             echo
             echo "---"
-            echo "Request: $REQUEST"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/pr-body.md"
           if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
-               --title "agent: $(printf '%s' "$REQUEST" | head -c 60)" \
+               --title "agent: run ${GITHUB_RUN_ID}" \
                --body-file "$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr-url.txt" 2>&1; then
             echo "pr=$(cat "$RUNNER_TEMP/pr-url.txt")" >> "$GITHUB_OUTPUT"
           else
             echo "pr_error=$(tail -2 "$RUNNER_TEMP/pr-url.txt" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Summary - what changed, readable without a diff
+      # PUBLIC PAGE. This repo is public, so its run pages are public: anything printed here is readable by
+      # anyone, including the summary. So the summary carries the agent's prose report and nothing else - no
+      # request echo, no diffstat, no file paths, no file contents. The report itself is instructed above to
+      # describe changes in plain language without quoting code.
+      - name: Summary - the agent's report
         if: always()
         env:
-          PR_URL: ${{ steps.pr.outputs.pr }}
           MODEL_USED: ${{ steps.agent.outputs.model_used }}
           WAIT_MIN: ${{ steps.agent.outputs.wait_min }}
           RC: ${{ steps.agent.outputs.rc }}
         run: |
           {
-            # The first thing on the page is the answer to "did it work", in the words a person would use,
-            # because a 429 retry-after is a fault message and this is a quota.
             if [ "${RC}" != "0" ]; then
               if [ -n "${WAIT_MIN}" ]; then
                 echo "### The free quota is used up for now - nothing of your code was changed"
@@ -340,51 +349,16 @@ jobs:
                 echo "الحصة المجانية خلصت مؤقتًا. مفيش أي تغيير حصل في الكود. جرّب تاني بعد حوالي ${WAIT_MIN} دقيقة."
                 echo ""
               else
-                echo "### The agent stopped before finishing - see the log"
+                echo "### The agent stopped before finishing - see the run log"
                 echo ""
               fi
             fi
-            echo "## opencode-agent - ${TARGET_REPO} @ ${BASE_REF}"
+            echo "## Report"
             echo ""
-            echo "| | |"
-            echo "|---|---|"
-            echo "| request | $(printf '%s' "$REQUEST" | head -c 200 | tr '\n' ' ') |"
-            echo "| model | \`${MODEL_USED:-none answered}\` |"
-            echo "| agent | \`${AGENT}\` |"
-            echo "| android | ${ANDROID_USED:-no} |"
-            echo "| base commit | \`${BASE_SHA:-unknown}\` |"
-            echo "| branch | \`${BRANCH}\` |"
-            echo "| pull request | ${PR_URL:-none} |"
+            head -c 3000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report text)"
             echo ""
-            echo "### Models tried, in order"
-            echo ""
-            echo "| model | result | wait |"
-            echo "|---|---|---|"
-            awk -F'|' '{print "| `" $1 "` | " $2 " | " ($3==""?"":$3" min") " |"}' "$RUNNER_TEMP/attempts.txt" 2>/dev/null || echo "| none | - | - |"
-            echo ""
-            echo "### What the agent said"
-            echo ""
-            echo '```'
-            head -c 3000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no text output)"
-            echo '```'
-            echo ""
-            echo "### Files changed"
-            echo ""
-            echo '```'
-            git diff --stat "${BASE_SHA:-HEAD}"..HEAD 2>/dev/null | tail -40 || echo "(nothing committed)"
-            echo '```'
+            echo "_Model: \`${MODEL_USED:-none answered}\`_"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the run's own record
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: opencode-agent-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/agent.ndjson
-            ${{ runner.temp }}/agent.err
-            ${{ runner.temp }}/emulator.log
-          if-no-files-found: ignore
 
       - name: Fail the run if the agent failed
         if: steps.agent.outputs.rc != '0'
