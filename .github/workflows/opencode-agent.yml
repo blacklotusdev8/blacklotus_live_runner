@@ -288,6 +288,13 @@ jobs:
           # The session id is what lets the next chat message continue this conversation.
           SESSION_ID=$(jq -r 'select(.part.sessionID!=null)|.part.sessionID' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | head -1)
           echo "session_id=$SESSION_ID" >> "$GITHUB_OUTPUT"
+          # opencode names its own session from the request. That title goes to the panel through the
+          # authenticated callback only - never to this log, which is public.
+          SESSION_TITLE=""
+          if [ -n "$SESSION_ID" ]; then
+            SESSION_TITLE=$(opencode session list --max-count 60 --format json 2>/dev/null | jq -r --arg s "$SESSION_ID" 'if type=="array" then ((.[] | select(.id==$s) | .title) // empty) else empty end' 2>/dev/null | head -1 | tr -d '\n' || true)
+          fi
+          echo "session_title=$SESSION_TITLE" >> "$GITHUB_OUTPUT"
           echo "model_used=$USED" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
@@ -366,6 +373,7 @@ jobs:
           NDJSON: ${{ steps.publish.outputs.ndjson }}
           DURATION: ${{ steps.agent.outputs.duration_s }}
           SESSION_ID: ${{ steps.agent.outputs.session_id }}
+          SESSION_TITLE: ${{ steps.agent.outputs.session_title }}
           NBYTES: ${{ steps.agent.outputs.ndjson_bytes }}
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
@@ -380,8 +388,8 @@ jobs:
           BODY=$(jq -n --arg id "$PANEL_RUN" --arg req "$REQ" --arg model "${MODEL_USED:-}" --arg state "$STATE" \
             --arg finished "$(date -u +%FT%TZ)" --arg report "$(cat "$RUNNER_TEMP/agent.txt" 2>/dev/null)" \
             --arg branch "$BRANCH_NAME" --arg pr "$PR_URL" --arg tx "$(cat "$RUNNER_TEMP/tx.json")" \
-            --arg txpath "${NDJSON:-}" --argjson dur "${DURATION:-0}" --argjson tbytes "${NBYTES:-0}" --arg session "${SESSION_ID:-}" \
-            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr,transcript:$tx,transcript_path:$txpath,duration:$dur,transcript_bytes:$tbytes,session:$session}')
+            --arg txpath "${NDJSON:-}" --argjson dur "${DURATION:-0}" --argjson tbytes "${NBYTES:-0}" --arg session "${SESSION_ID:-}" --arg title "${SESSION_TITLE:-}" \
+            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr,transcript:$tx,transcript_path:$txpath,duration:$dur,transcript_bytes:$tbytes,session:$session,title:$title}')
           CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/report" \
             -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$BODY")
           echo "panel: $CODE"
