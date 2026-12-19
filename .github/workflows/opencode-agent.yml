@@ -29,10 +29,11 @@ on:
         required: false
         type: choice
         options:
+          - siacode-apps
           - opencode-sandbox
           - blacklotus_conquer
           - talaby
-        default: opencode-sandbox
+        default: siacode-apps
       ref:
         description: "Base branch to start from"
         required: false
@@ -92,7 +93,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'opencode-sandbox' }}
+  TARGET_REPO: ${{ inputs.repo || github.event.client_payload.repo || 'siacode-apps' }}
+  SINK_REPO: ${{ vars.SINK_REPO || 'siacode-logs' }}
   BASE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free' }}
   AGENT: ${{ inputs.agent || github.event.client_payload.agent || 'build' }}
@@ -294,15 +296,22 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The raw log travels with the work: ci-logs/<run id>.log on the same private branch. It is the only
           # copy that exists, and it is private by construction because the branch is private.
-          mkdir -p ci-logs
-          cp "$RUNNER_TEMP/ci.log" "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
-          cp "$RUNNER_TEMP/agent.txt" "ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
-          # The full event stream, so a run too big for the panel still keeps every event here.
-          cp "$RUNNER_TEMP/agent.ndjson" "ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
+          # The log, the report and the event stream go to the PRIVATE sink repo, never into the repo the agent
+          # works in: that one is public, and the log carries the request text and file contents.
           echo "ndjson=ci-logs/${GITHUB_RUN_ID}.ndjson" >> "$GITHUB_OUTPUT"
-          # -f because this repo's .gitignore excludes *.log, which silently dropped the log the first time.
-          git add -f "ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
-          git add -f "ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
+          SINK_DIR="$RUNNER_TEMP/sink"
+          rm -rf "$SINK_DIR"; mkdir -p "$SINK_DIR/ci-logs"
+          if git clone -q "https://x-access-token:${TOKEN_PUSH}@github.com/blacklotusdev8/${SINK_REPO}.git" "$SINK_DIR" 2>/dev/null; then
+            cp "$RUNNER_TEMP/ci.log" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
+            cp "$RUNNER_TEMP/agent.txt" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
+            cp "$RUNNER_TEMP/agent.ndjson" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
+            ( cd "$SINK_DIR" && git config user.name "opencode-agent" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
+              && git add -f ci-logs/ >/dev/null 2>&1 && git commit -qm "run ${GITHUB_RUN_ID} (${TARGET_REPO})" \
+              && git push -q origin HEAD:refs/heads/main ) || echo "sink push failed"
+            echo "sink=blacklotusdev8/${SINK_REPO}:ci-logs/${GITHUB_RUN_ID}.log" >> "$GITHUB_OUTPUT"
+          else
+            echo "sink clone failed"
+          fi
           if [ -z "$(git status --porcelain)" ]; then echo "nothing to publish"; exit 0; fi
           git checkout -b "$BRANCH"
           git add -A
@@ -317,7 +326,7 @@ jobs:
             head -c 5000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report)"
             echo
             echo "---"
-            echo "Raw log: ci-logs/${GITHUB_RUN_ID}.log on this branch"
+            echo "Raw log: the private sink repo blacklotusdev8/${SINK_REPO}, ci-logs/${GITHUB_RUN_ID}.log"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/pr-body.md"
           if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
