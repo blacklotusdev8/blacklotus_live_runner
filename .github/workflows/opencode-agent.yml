@@ -296,23 +296,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The raw log travels with the work: ci-logs/<run id>.log on the same private branch. It is the only
           # copy that exists, and it is private by construction because the branch is private.
-          # The log, the report and the event stream go to the PRIVATE sink repo, never into the repo the agent
-          # works in: that one is public, and the log carries the request text and file contents.
+          # The log, the report and the event stream go to the panel (private, behind its login). The repo the
+          # agent works in is public, so nothing of the log is written there.
           echo "ndjson=ci-logs/${GITHUB_RUN_ID}.ndjson" >> "$GITHUB_OUTPUT"
-          SINK_DIR="$RUNNER_TEMP/sink"
-          rm -rf "$SINK_DIR"; mkdir -p "$SINK_DIR/ci-logs"
-          if git clone -q "https://x-access-token:${TOKEN_PUSH}@github.com/blacklotusdev8/${SINK_REPO}.git" "$SINK_DIR" 2>/dev/null; then
-            cp "$RUNNER_TEMP/ci.log" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.log" 2>/dev/null || true
-            cp "$RUNNER_TEMP/agent.txt" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.report.txt" 2>/dev/null || true
-            cp "$RUNNER_TEMP/agent.ndjson" "$SINK_DIR/ci-logs/${GITHUB_RUN_ID}.ndjson" 2>/dev/null || true
-            ( cd "$SINK_DIR" && git config user.name "opencode-agent" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
-              && git add -f ci-logs/ >/dev/null 2>&1 && git commit -qm "run ${GITHUB_RUN_ID} (${TARGET_REPO})" \
-              && git push -q origin HEAD:refs/heads/main ) || echo "sink push failed"
-            echo "sink=blacklotusdev8/${SINK_REPO}:ci-logs/${GITHUB_RUN_ID}.log" >> "$GITHUB_OUTPUT"
-            echo "sink push rc: $?"
-          else
-            echo "sink clone failed"
-          fi
           if [ -z "$(git status --porcelain)" ]; then echo "nothing to publish"; exit 0; fi
           git checkout -b "$BRANCH"
           git add -A
@@ -327,7 +313,7 @@ jobs:
             head -c 5000 "$RUNNER_TEMP/agent.txt" 2>/dev/null || echo "(no report)"
             echo
             echo "---"
-            echo "Raw log: the private sink repo blacklotusdev8/${SINK_REPO}, ci-logs/${GITHUB_RUN_ID}.log"
+            echo "Raw log: on the panel, on this run's page (private, behind the login)"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/pr-body.md"
           if gh pr create --repo "blacklotusdev8/${TARGET_REPO}" --base "$BASE_REF" --head "$BRANCH" \
