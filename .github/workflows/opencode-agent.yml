@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: opencode/deepseek-v4.1-flash-free,opencode/nemotron-3.5-super-vl-free,opencode/hy4-flash-free,opencode/mimo-v2.6-flash-free,opencode/muse-ember-1.1-free,opencode/flint-v1.1-free,opencode/nemotron-3.5-lightning-free,opencode/iceman-free,opencode/big-pickle,opencode/subq-savant-1.4-free
+      session:
+        description: "opencode session id to continue (leave empty to start a new session)"
+        required: false
+        type: string
+        default: ""
       model_mode:
         description: "auto walks the model list; exact uses only the model given above and fails if it refuses"
         required: false
@@ -205,6 +210,7 @@ jobs:
           PANEL: ${{ vars.PANEL_URL }}
           PANEL_SECRET: ${{ secrets.PANEL_SECRET }}
           PANEL_RUN: ${{ inputs.panel_run || github.event.client_payload.panel_run }}
+          SESSION_IN: ${{ inputs.session || github.event.client_payload.session || '' }}
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
           set +e
@@ -240,7 +246,9 @@ jobs:
             echo "--- $m"
             FULL_REQUEST="$(printf '%s\n\n%s' "$REQUEST" "When you are done, end with a short report for someone reading this on a phone: what you changed and why, file by file, in plain language and in the language of the request above. No diff, no code blocks, no file contents, no credentials.")"
             : > "$RUNNER_TEMP/agent.ndjson"
-            opencode run --standalone --auto --archived --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
+            SESS_ARGS=()
+            if [ -n "$SESSION_IN" ]; then SESS_ARGS=(--session "$SESSION_IN"); fi
+            opencode run --standalone --auto --archived "${SESS_ARGS[@]}" --model "$m" --agent "$AGENT" --format json "$FULL_REQUEST" \
               2> "$RUNNER_TEMP/agent.err" | tee "$RUNNER_TEMP/agent.ndjson" | node "$RUNNER_TEMP/forward.js"
             rc=${PIPESTATUS[0]}
             if [ "$rc" = "0" ]; then USED="$m"; echo "$m|answered|" >> "$RUNNER_TEMP/attempts.txt"; break; fi
@@ -250,6 +258,9 @@ jobs:
           done
           echo "duration_s=$(( $(date +%s) - START_EPOCH ))" >> "$GITHUB_OUTPUT"
           echo "ndjson_bytes=$(wc -c < "$RUNNER_TEMP/agent.ndjson" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+          # The session id is what lets the next chat message continue this conversation.
+          SESSION_ID=$(jq -r 'select(.part.sessionID!=null)|.part.sessionID' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | head -1)
+          echo "session_id=$SESSION_ID" >> "$GITHUB_OUTPUT"
           echo "model_used=$USED" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
@@ -333,6 +344,7 @@ jobs:
           PR_URL: ${{ steps.publish.outputs.pr }}
           NDJSON: ${{ steps.publish.outputs.ndjson }}
           DURATION: ${{ steps.agent.outputs.duration_s }}
+          SESSION_ID: ${{ steps.agent.outputs.session_id }}
           NBYTES: ${{ steps.agent.outputs.ndjson_bytes }}
         run: |
           exec >> "$RUNNER_TEMP/ci.log" 2>&1
@@ -347,8 +359,8 @@ jobs:
           BODY=$(jq -n --arg id "$PANEL_RUN" --arg req "$REQ" --arg model "${MODEL_USED:-}" --arg state "$STATE" \
             --arg finished "$(date -u +%FT%TZ)" --arg report "$(cat "$RUNNER_TEMP/agent.txt" 2>/dev/null)" \
             --arg branch "$BRANCH_NAME" --arg pr "$PR_URL" --arg tx "$(cat "$RUNNER_TEMP/tx.json")" \
-            --arg txpath "${NDJSON:-}" --argjson dur "${DURATION:-0}" --argjson tbytes "${NBYTES:-0}" \
-            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr,transcript:$tx,transcript_path:$txpath,duration:$dur,transcript_bytes:$tbytes}')
+            --arg txpath "${NDJSON:-}" --argjson dur "${DURATION:-0}" --argjson tbytes "${NBYTES:-0}" --arg session "${SESSION_ID:-}" \
+            '{id:$id,request:$req,model:$model,state:$state,finished:$finished,report:$report,branch:$branch,pr:$pr,transcript:$tx,transcript_path:$txpath,duration:$dur,transcript_bytes:$tbytes,session:$session}')
           CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PANEL/report" \
             -H "X-Panel-Secret: $PANEL_SECRET" -H 'content-type: application/json' --data-binary "$BODY")
           echo "panel: $CODE"
