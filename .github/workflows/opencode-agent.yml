@@ -207,6 +207,23 @@ jobs:
           echo "wait_min=$WAIT_MIN" >> "$GITHUB_OUTPUT"
           jq -r 'select(.type=="text") | .part.text // empty' "$RUNNER_TEMP/agent.ndjson" 2>/dev/null | tail -c 6000 > "$RUNNER_TEMP/agent.txt" || true
 
+      # THE ONE PLACE TELEGRAM GOES. When he sends a bot token, store it as the Actions secret
+      # TELEGRAM_BOT_TOKEN and set telegram_chat on the dispatch (or paste the chat id into the Run workflow
+      # form). Nothing else changes: this step sends the report text and the run link, and it stays silent
+      # until the secret exists.
+      - name: Telegram (inactive until TELEGRAM_BOT_TOKEN exists)
+        if: always()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ inputs.telegram_chat || github.event.client_payload.telegram_chat || vars.TELEGRAM_CHAT_ID }}
+        run: |
+          exec >> "$RUNNER_TEMP/ci.log" 2>&1
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then echo "telegram not configured"; exit 0; fi
+          MSG="$(printf '%s\n\n%s' "$(head -c 3500 "$RUNNER_TEMP/agent.txt" 2>/dev/null)" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")"
+          RESP=$(curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${MSG}")
+          echo "telegram: $(printf '%s' "$RESP" | jq -r '.ok, (.description // "")' 2>/dev/null | tr '\n' ' ')"
+
       - name: Publish privately
         id: publish
         if: always()
@@ -247,22 +264,6 @@ jobs:
         env:
           TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-
-      # THE ONE PLACE TELEGRAM GOES. When he sends a bot token, store it as the Actions secret
-      # TELEGRAM_BOT_TOKEN and set telegram_chat on the dispatch (or paste the chat id into the Run workflow
-      # form). Nothing else changes: this step sends the report text and the run link, and it stays silent
-      # until the secret exists.
-      - name: Telegram (inactive until TELEGRAM_BOT_TOKEN exists)
-        if: always()
-        env:
-          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TG_CHAT: ${{ inputs.telegram_chat || github.event.client_payload.telegram_chat }}
-        run: |
-          exec >> "$RUNNER_TEMP/ci.log" 2>&1
-          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then echo "telegram not configured"; exit 0; fi
-          MSG="$(printf '%s\n\n%s' "$(head -c 3500 "$RUNNER_TEMP/agent.txt" 2>/dev/null)" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")"
-          curl -s -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${MSG}" > /dev/null
 
       # The public summary carries metadata only: run id, model, status, and where the private output is.
       - name: Summary (metadata only)
