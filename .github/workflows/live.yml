@@ -71,6 +71,10 @@ on:
         description: "Run the one-shot UI and nobility pass after boot instead of the live command loop (LIVE is left unset, so ci_run_game.sh runs past the live gate)"
         type: boolean
         default: false
+      dune:
+        description: "Run scripts/ci_dune_check.sh after the passes: the three Dune checks only a client can answer (the press drawn by the client's own gauge, the skill fired by a tap with the pixel named, the effect out of the client's own log). Needs pass: true, because the live loop never reaches the pass block. Every verdict lands in the run log and in dune.txt."
+        type: boolean
+        default: false
       hud:
         description: "Which HUD the pass should expect: rail (right feature rail drawn, Rank at px 586,182) or collapsed (chevron px 538,20 expands the icon grid). Empty = photograph the screen and tap nothing."
         type: string
@@ -805,6 +809,7 @@ jobs:
         env:
           LIVE: ${{ !inputs.pass && '1' || '' }}
           HUD: ${{ inputs.hud }}
+          DUNE_CHECK: ${{ inputs.dune && '1' || '' }}
           GRID_RANK: ${{ inputs.grid_rank }}
           SKIP_UPDATE_BLOCK: ${{ inputs.apk_url != '' && '1' || '' }}
           PROXY_GAME_PORT: ${{ inputs.proxy == 'true' && '16008' || '' }}
