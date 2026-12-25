@@ -390,6 +390,9 @@ jobs:
           SHA: ${{ inputs.ref || 'main' }}
         run: |
           set -u
+          # A value nobody writes is a red at the verdict, so this step names the docs token check before any of its
+          # early exits: the step below only overwrites it when it runs, which is when the change is docs-only.
+          echo "docstokens=SKIP" >> "$GITHUB_ENV"
           API=https://api.github.com/repos/blacklotusdev8/blacklotus_conquer
           if [ ! -f scripts/classify_change.py ]; then
             echo "scripts/classify_change.py is not in this tree - the lib suite runs, because a classifier that is not there cannot say a commit is docs-only"
@@ -423,7 +426,7 @@ jobs:
             # so the skip has to say it is a skip: SKIP is a pass and an absent value is not.
             echo "libtests=SKIP" >> "$GITHUB_ENV"
             echo "integrationtests=SKIP" >> "$GITHUB_ENV"
-            echo "lib suite: SKIPPED BY NAME - every changed path is documentation (.md or under docs/). cargo check, the arms guard, the /class guard and the doc-marker check all still ran."
+            echo "lib suite: SKIPPED BY NAME - every changed path is documentation (.md or under docs/). cargo check, the arms guard, the /class guard, the doc-marker check and the docs token check all still ran."
           else
             echo "lib suite: RUNS IN FULL - the change touches at least one path that is not documentation."
           fi
@@ -433,6 +436,30 @@ jobs:
             echo "libtests=SKIP" >> "$GITHUB_ENV"
             echo "integrationtests=SKIP" >> "$GITHUB_ENV"
           fi
+      - name: Docs token check - bin_names reads docs, so a docs-only change still runs it
+        id: docs-tokens
+        # THE ONE SUITE A DOCS-ONLY SKIP BLINDS (2026-12-25). rust/tests/bin_names.rs reads every `gaucho-` token in
+        # docs/ and scripts/ and fails when one is not a cargo target. It is a pure file test - no server, no fixture,
+        # no GM - so it costs seconds, and it is the only test in the tree that reads documentation. A docs-only commit
+        # skipped both suites by name, which meant the one commit class that can break this test never ran it: main
+        # carried `docs/lessons.md` naming a placeholder written as a real bin name, every_bin_name_the_docs_use_is_a_target
+        # was failing on it, and check-only 51707812708 scored the tree green (5b9216c43). The skip bought nothing here.
+        if: ${{ steps.classify.outputs.docs_only == 'true' }}
+        working-directory: rust
+        run: |
+          set +e
+          cargo test --test bin_names > /tmp/binnames.log 2>&1; rc=$?
+          sed -e 's/\x1b\[[0-9;]*m//g' /tmp/binnames.log > /tmp/binnames.plain
+          grep -E '^(test |test result|failures:|    )' /tmp/binnames.plain | tail -20
+          if [ $rc = 0 ]; then
+            echo "docstokens=PASS" >> "$GITHUB_ENV"
+            echo "docs token check: PASS - every bin name the docs and scripts use is a cargo target"
+          else
+            echo "docstokens=FAIL" >> "$GITHUB_ENV"
+            sed -n '/these names are used/,/known targets/p' /tmp/binnames.plain | head -20
+            echo "::error title=docs token check::a docs-only change failed every_bin_name_the_docs_use_is_a_target - the docs name a bin that is not a cargo target; see the list above"
+          fi
+          exit 0
       - name: Lib unit tests
         id: lib-tests
         # A scheduled run has no inputs, so it asks for the tests the way a dispatch does by default. A docs-only change
@@ -550,7 +577,7 @@ jobs:
         id: verdict
         if: always()
         run: |
-          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run}"
+          echo "check-only ${sha:-unknown} check=${check:-FAIL} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run} docs-tokens=${docstokens:-not run}"
           {
             echo "### check-only ${sha:-unknown}"
             echo ""
@@ -558,6 +585,7 @@ jobs:
             echo "- lib tests: ${libtests:-not run}"
             echo "- integration tests: ${integrationtests:-not run}"
             echo "- bin tests: ${bintests:-not run}"
+            echo "- docs token check: ${docstokens:-not run}"
             echo "- trigger: ${{ github.event_name }}"
           } >> "$GITHUB_STEP_SUMMARY"
           # bin-tests SKIP means the bin is not in this tree, which is a pass; anything else that is not PASS fails.
@@ -569,7 +597,8 @@ jobs:
           BT="${bintests:-FAIL}"; [ "$BT" = SKIP ] && BT=PASS
           LT="${libtests:-FAIL}";       [ "$LT" = SKIP ] && LT=PASS
           IT="${integrationtests:-FAIL}"; [ "$IT" = SKIP ] && IT=PASS
-          if [ "${check:-FAIL}" != PASS ] || [ "$LT" != PASS ] || [ "$IT" != PASS ] || [ "$BT" != PASS ]; then
+          DT="${docstokens:-FAIL}";     [ "$DT" = SKIP ] && DT=PASS
+          if [ "${check:-FAIL}" != PASS ] || [ "$LT" != PASS ] || [ "$IT" != PASS ] || [ "$BT" != PASS ] || [ "$DT" != PASS ]; then
             # A scheduled run has no dispatcher to notice a red log, so the tree names itself in the annotation.
             # 2026-12-10: this line used to say "does not compile, or its lib tests fail, or its bin tests fail" whatever
             # had actually failed. Run 48493848683 failed on the bins discovery guard and the annotation named three
@@ -580,7 +609,7 @@ jobs:
             if [ -n "$failed" ]; then
               echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - failed step(s): $failed"
             else
-              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - check=${check:-not run} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run}; no step reported failure itself, read the log above"
+              echo "::error title=red main::check-only failed for ${sha:-unknown} (trigger ${{ github.event_name }}) - check=${check:-not run} lib-tests=${libtests:-not run} integration-tests=${integrationtests:-not run} bin-tests=${bintests:-not run} docs-tokens=${docstokens:-not run}; no step reported failure itself, read the log above"
             fi
             exit 1
           fi
