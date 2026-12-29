@@ -106,7 +106,7 @@ jobs:
         # answer for that case, because a hook cannot report its own absence - the clone that pushed had no hook file
         # in it at all. So the same two questions are asked here, where the tree is pulled at the exact sha and
         # nothing depends on the machine that pushed:
-        #   1. are the hook and the four guards in this tree;
+        #   1. are the hook and the five guards in this tree;
         #   2. does this sha leave main without more paths than the limit allows.
         # Fail, not warn: a gate that warns is read as green by the next lane. This is the second layer - the hook
         # stops the ordinary case before it leaves a machine, and this stops the case where no hook ran at all.
@@ -117,7 +117,7 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "guard tree: $SHA"
           missing=""
-          for f in scripts/hooks/pre-push scripts/guard_gm_class.py scripts/check_e2e_arms.py scripts/guard_tree.py scripts/guard_bins_discovery.py; do
+          for f in scripts/hooks/pre-push scripts/guard_gm_class.py scripts/check_e2e_arms.py scripts/guard_tree.py scripts/guard_bins_discovery.py scripts/guard_gm_cast_target.py; do
             if [ -f "$f" ]; then echo "present  $f"; else echo "MISSING  $f"; missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
@@ -234,6 +234,20 @@ jobs:
         # run impossible passed this gate: the same defect as a check that cannot fail, one level up. Same script as
         # bins.yml, so the two cannot disagree about what accounted for means.
         run: python3 scripts/guard_bins_discovery.py
+      - name: Guard - a GM-door cast at target 0 names a target the row takes
+        id: guard-gm-cast-target
+        # Static, seconds, no build, and it has to run in the gate. e2e_dragonwarrior's five self arms cast as
+        # `cast(X, 0)` through the GM door, which fills in the nearest monster when the target is 0; the server then
+        # refused each cast on the row's own mask and the arms read the refusal as a missing status - six reds that
+        # read as a server defect for a day (2026-12-29, run 52301568537). The guard fails a cast whose row's mask
+        # refuses a monster, notes an id it cannot resolve to a mask, and exempts a line that names /selfcast or sends
+        # the client's 0x2797 packet. Same script the pre-push hook runs.
+        run: |
+          if [ ! -f scripts/guard_gm_cast_target.py ]; then
+            echo "::error title=no GM-cast guard::scripts/guard_gm_cast_target.py is not in this checkout (${{ inputs.ref || 'main' }}), so no run at this ref can say whether a GM-door cast names a target its row takes. Rebase onto a main that carries the guard."
+            exit 1
+          fi
+          python3 scripts/guard_gm_cast_target.py
       - name: Coverage - every sha the page cites is a commit a fresh clone can fetch
         id: citation-shas
         # Static, seconds, no build, and it has to run in the gate. The coverage page cites a commit for every pass
