@@ -280,15 +280,16 @@ jobs:
             echo "::error title=no unrun-claim guard::scripts/check_unrun_claims.py is not in this checkout (${{ inputs.ref || 'main' }}), so no run at this ref can say whether the page calls a bin unrun that has a run. Rebase onto a main that carries the guard."
             exit 1
           fi
-          # The citation step above fetches with --filter=blob:none, and a partial-clone filter is remembered on the
-          # remote: without this the archive's trees arrive and its files do not, `git ls-tree` works, `git show`
-          # fails, and the guard would name a run it could not read. Unset it so the fetch carries the blobs.
-          git config --unset remote.origin.partialclonefilter 2>/dev/null || true
-          git config --unset remote.origin.promisor 2>/dev/null || true
+          # A separate shallow clone of the archive branch, not a fetch into this checkout: the citation step above
+          # fetches with --filter=blob:none, which makes this a partial clone, and a plain fetch into a partial clone
+          # then dies with "missing blob object ... remote did not send all necessary objects" (run 52693752382). A
+          # clone of its own has no such filter, carries the blobs, and leaves this checkout untouched. The token goes
+          # in a header, never in the URL, so it cannot reach the log.
+          archive="$(mktemp -d)/archive"
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            fetch --quiet --depth=1 origin ci:refs/remotes/origin/ci \
-            || { echo "::error title=no run archive::the gate could not fetch this repository's ci branch, so no unrun claim could be checked against it"; exit 1; }
-          python3 scripts/check_unrun_claims.py --archive-ref refs/remotes/origin/ci
+            clone --quiet --depth=1 --branch ci https://github.com/blacklotusdev8/blacklotus_conquer.git "$archive" \
+            || { echo "::error title=no run archive::the gate could not clone this repository's ci branch, so no unrun claim could be checked against it"; exit 1; }
+          python3 scripts/check_unrun_claims.py --archive-dir "$archive/results"
       - name: Docs - no conflict marker in any tracked document
         id: docs-markers
         # Static, under a second, no build. On 2026-12-10 six rebases of one branch left `>>>>>>> <sha> (subject)`
