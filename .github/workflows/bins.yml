@@ -331,6 +331,10 @@ jobs:
         # The fallback stays, behind force_build, for the run whose whole point IS a build measurement.
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          # The names this run will start: the partial-build branch below reads ONLY, and this step's env is
+          # its own - the run step's export is not visible here, and an empty ONLY silently takes the no-asset
+          # failure instead of building the bins it names (run 52941046262).
+          ONLY: ${{ inputs.only }}
         run: |
           set +e
           SHA=$(git rev-parse HEAD); NAME="bins-$SHA.tgz"
