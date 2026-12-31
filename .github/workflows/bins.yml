@@ -67,6 +67,9 @@ on:
       force_build:
         type: string
         default: "false"
+      full_build:
+        type: string
+        default: "false"
       contains:
         type: string
         default: ""
@@ -90,6 +93,10 @@ on:
         default: ""
       force_build:
         description: "Build here even when ci-bins has an asset for this sha. Required by any lane that needs a build measurement: a run that downloaded an asset measures nothing about the build."
+        type: boolean
+        default: false
+      full_build:
+        description: "KILL SWITCH for the named-bin build. false (default) = a run that names bins builds only those bins plus gaucho-server when this sha has no asset, and publishes nothing. true = exactly the old behaviour: no asset fails the run by name, and a build is a full `--bins` build that publishes. Set it to true if a partial build is ever suspected of a wrong green; it needs no revert."
         type: boolean
         default: false
       note:
@@ -380,7 +387,32 @@ jobs:
             chmod +x rust/target/release/*
             T1=$(date +%s)
             echo "prebuilt for $SHA: $(ls rust/target/release | wc -l) files in $((T1-T0)) s (no build)"
-            echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+            # THE ASSET IS THE SHA'S, NOT THIS RUN'S. It was packed by whichever run happened to build this sha, and a
+            # partial build never publishes, so "the asset exists" is not the same claim as "the bins this run will
+            # start are in it". Ask for the named bins by name; build only the ones that are missing, and build nothing
+            # if none are.
+            MISSING=""
+            for w in ${ONLY:-}; do
+              [ -x "rust/target/release/$w" ] || MISSING="$MISSING $w"
+            done
+            if [ -n "$MISSING" ]; then
+              MISSING=$(echo $MISSING)
+              echo "asset for $SHA does not carry:$MISSING - building only those here. Partial build: nothing is published for this sha."
+              echo "CQ2_PARTIAL_BUILD=1" >> "$GITHUB_ENV"
+              echo "CQ2_BUILD_ONLY=$MISSING" >> "$GITHUB_ENV"
+            else
+              echo "CQ2_PREBUILT=1" >> "$GITHUB_ENV"
+            fi
+          elif [ -n "${ONLY:-}" ] && [ "${{ inputs.full_build }}" != "true" ]; then
+            # A NAMED-BIN RUN DOES NOT NEED THE OTHER 353 BINS. This branch used to fail the run by name, which is why
+            # every lane proof in this repo force-built: a fresh sha has no asset, so the only way past this step was
+            # force_build, and force_build builds all 356 executables inside Run the bins - 25 minutes for a two-bin
+            # proof, paid once per cut, invisible from the workflow because the cost lives in the build line below.
+            # A run that names its bins now builds those bins and the server here: seconds to a couple of minutes,
+            # nothing published (a partial asset would be a wrong green for the next lane at this sha), and the line
+            # says exactly what it built.
+            echo "no asset for $SHA: this run names ${ONLY}, so it builds those bins and gaucho-server here instead of the whole tree. Partial build: nothing is published for this sha."
+            echo "CQ2_PARTIAL_BUILD=1" >> "$GITHUB_ENV"
           else
             echo "::error title=no asset for this sha::no bins-$SHA.tgz in the ci-bins release, so this dispatch would spend 22-29 minutes of release build inside Run the bins before its first bin. Run the build workflow for $SHA first and then dispatch this run again; if the build measurement is what you want, dispatch with force_build=true."
             # The artefact this leaves says why, rather than reading as a bin that failed: the publish step is
@@ -602,6 +634,14 @@ jobs:
           ci_push "bins $SHA ${ONLY_SLUG}: started" || echo "::warning title=ci push::the start marker did not reach ci - per-bin results will still be attempted" 
           if [ "${CQ2_PREBUILT:-0}" = "1" ] && [ -x rust/target/release/gaucho-server ]; then
             echo "BUILD skipped: using the prebuilt asset for this sha"; B=0
+          elif [ "${CQ2_PARTIAL_BUILD:-0}" = "1" ]; then
+            # ONLY IS ALREADY THE CARGO TARGET NAME of every bin this run will start, so the build can be exactly that
+            # set plus the server every bin needs. A name that is not a target fails the build here, loudly, rather
+            # than at the first bin.
+            SEL="--bin gaucho-server"
+            for w in ${CQ2_BUILD_ONLY:-$ONLY}; do SEL="$SEL --bin $w"; done
+            echo "BUILD partial: gaucho-server plus ${CQ2_BUILD_ONLY:-$ONLY} (not the whole tree, and this sha gets no asset)"
+            (cd rust && cargo build --release $SEL > $OUT/build.txt 2>&1); B=$?
           else
             (cd rust && cargo build --release --bins > $OUT/build.txt 2>&1); B=$?
           fi
@@ -609,7 +649,9 @@ jobs:
           [ $B = 0 ] || { echo "BUILD FAILED: no bin was run"; echo "result=FAIL" >> "$GITHUB_ENV"; exit 1; }
           # Publish-on-build: a run that paid the release build leaves the binaries behind for every later run at this
           # sha. Without this, the 22.7 minutes buys one run: 6fe7536d was built here on 2026-12-10 and thrown away.
-          [ "${CQ2_PREBUILT:-0}" = "1" ] || echo "CQ2_BUILT_HERE=1" >> "$GITHUB_ENV"
+          # A PARTIAL build never sets this: the asset is the sha's, and an asset holding three binaries would answer
+          # every later lane at this sha with a missing binary it cannot see.
+          if [ "${CQ2_PREBUILT:-0}" != "1" ] && [ "${CQ2_PARTIAL_BUILD:-0}" != "1" ]; then echo "CQ2_BUILT_HERE=1" >> "$GITHUB_ENV"; fi
           # The annotator lives in the PRIVATE repo, because this job checks out blacklotus_conquer at inputs.ref and
           # `scripts/` here is that checkout. It was written into the runner repo first and every run since printed
           # "can't open file .../scripts/bins_annotate.py" while still reporting a green bin (2026-12-08). A missing
@@ -1132,6 +1174,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Say why a partial build is not published
+        # The pack step is `if: always() && env.CQ2_BUILT_HERE == '1'`, so a partial build simply does not reach it.
+        # Silence would read as "there was nothing to publish"; this says which bins were built and why they stay here.
+        if: always() && env.CQ2_PARTIAL_BUILD == '1'
+        run: |
+          echo "publish skipped: this run built only ${CQ2_BUILD_ONLY:-${ONLY:-none}} plus gaucho-server, so an asset packed now would be partial. A later run at this sha that names another bin builds that bin itself."
       - name: Fail the job when anything failed
         if: always()
         run: '[ "${result:-FAIL}" = PASS ]'
